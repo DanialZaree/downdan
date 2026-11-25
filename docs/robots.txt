@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://danialzaree.github.io/downdan/sitemap.xml
