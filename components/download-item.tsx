@@ -2,8 +2,6 @@
 
 import { memo } from 'react';
 
-import { Card, CardContent } from '@/components/ui/card';
-
 import ActionButtons from './action-buttons';
 import { FileIcon } from './file-icon';
 import StatusAndSpeed from './status-and-speed';
@@ -17,48 +15,54 @@ function DownloadItem({ download }: { download: DownloadType }) {
     download.total_bytes > 0
       ? `${(download.total_bytes / (1024 * 1024)).toFixed(1)} MB`
       : download.downloaded_bytes > 0
-        ? `${(download.downloaded_bytes / (1024 * 1024)).toFixed(1)} MB (stream)`
-        : 'Stream / unknown size';
+        ? `${(download.downloaded_bytes / (1024 * 1024)).toFixed(1)} MB`
+        : 'Unknown size';
 
   return (
-    <Card className="group border-border/50 from-card to-card/60 border bg-gradient-to-br shadow-sm transition hover:shadow-md">
-      <CardContent className="px-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <div className="bg-muted/50 flex-shrink-0 rounded-lg p-2">
-              <FileIcon extension={download.extension} />
-            </div>
-            <div className="min-w-0">
-              <h3 className="truncate text-sm leading-tight font-medium" title={download.file_name}>
-                {download.file_name}
-              </h3>
-              <p className="text-muted-foreground text-[11px]">{sizeLabel}</p>
-            </div>
+    <div className="bg-card border-border rounded-xl border px-4 py-3 transition-colors hover:border-white/[0.12]">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="text-muted-foreground grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/[0.05] bg-white/[0.03]">
+            <FileIcon extension={download.extension} />
           </div>
-
-          <ActionButtons
-            fileExist={download.file_exist}
-            filePath={download.file_path}
-            downloadId={download.id}
-            url={download.url}
-            status={download.status}
-            filename={download.file_name}
-          />
+          <div className="min-w-0 flex-1">
+            <h3
+              className="text-foreground truncate text-[13.5px] leading-snug font-medium"
+              title={download.file_name}
+            >
+              {download.file_name}
+            </h3>
+            {isDone && (
+              <p className="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs tabular-nums">
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                Completed · {sizeLabel}
+              </p>
+            )}
+          </div>
         </div>
 
-        {!isDone && (
-          <div className="mt-3">
-            <StatusAndSpeed
-              errorMessage={download.error_message}
-              id={download.id}
-              totalBytes={download.total_bytes}
-              downloadedBytes={download.downloaded_bytes}
-              status={download.status}
-            />
-          </div>
-        )}
-      </CardContent>
-    </Card>
+        <ActionButtons
+          fileExist={download.file_exist}
+          filePath={download.file_path}
+          downloadId={download.id}
+          url={download.url}
+          status={download.status}
+          filename={download.file_name}
+        />
+      </div>
+
+      {!isDone && (
+        <div className="mt-2.5">
+          <StatusAndSpeed
+            errorMessage={download.error_message}
+            id={download.id}
+            totalBytes={download.total_bytes}
+            downloadedBytes={download.downloaded_bytes}
+            status={download.status}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 

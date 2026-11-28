@@ -52,8 +52,8 @@ export default function RootLayout({
                 <SidebarProvider className="h-screen w-screen">
                   <AppSidebar />
 
-                  <div className="mr-2 flex h-screen w-full flex-col items-center justify-center">
-                    <div className="bg-background h-[97.4%] w-full overflow-x-hidden overflow-y-auto rounded-lg pb-3">
+                  <div className="flex h-screen w-full flex-col py-2 pr-2">
+                    <div className="bg-background border-border relative h-full w-full overflow-x-hidden overflow-y-auto rounded-xl border">
                       {children}
                       <Toaster />
                     </div>

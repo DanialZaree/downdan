@@ -11,7 +11,8 @@ import { RefreshUrlDialog } from './refresh-url-dialog';
 import { Status } from './types';
 import { Button } from './ui/button';
 
-const buttonClassName = 'h-9 w-9 font-medium transition-all duration-200';
+const buttonClassName =
+  'h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-white/[0.06] rounded-md transition-colors';
 
 interface ActionButtonsProps {
   status: Status;
@@ -83,11 +84,11 @@ export default function ActionButtons({
         filename={filename}
       />
 
-      <div className="flex gap-2">
+      <div className="flex shrink-0 items-center gap-1">
         {canToggle && (
           <Button
             onClick={handleToggleDownload}
-            variant="outline"
+            variant="ghost"
             size="sm"
             className={buttonClassName}
             disabled={isResumeDisabled}
@@ -95,9 +96,9 @@ export default function ActionButtons({
             title={status === Status.Paused ? 'Resume' : 'Pause'}
           >
             {status === Status.Paused ? (
-              <Play className="h-4 w-4" />
+              <Play className="h-3.5 w-3.5" />
             ) : (
-              <Pause className="h-4 w-4" />
+              <Pause className="h-3.5 w-3.5" />
             )}
           </Button>
         )}
@@ -105,52 +106,52 @@ export default function ActionButtons({
         {canRetry && (
           <Button
             onClick={handleToggleDownload}
-            variant="outline"
+            variant="ghost"
             size="sm"
             className={buttonClassName}
             aria-label="Retry"
             title="Retry"
           >
-            <RotateCw className="h-4 w-4" />
+            <RotateCw className="h-3.5 w-3.5" />
           </Button>
         )}
 
         {canRefreshUrl && (
           <Button
             onClick={() => setRefreshOpen(true)}
-            variant="outline"
+            variant="ghost"
             size="sm"
             className={buttonClassName}
             aria-label="Refresh expired URL"
             title="Refresh expired URL"
           >
-            <Link2 className="h-4 w-4" />
-          </Button>
-        )}
-
-        {canRemove && (
-          <Button
-            onClick={() => setConfirmOpen(true)}
-            variant="outline"
-            size="sm"
-            className={buttonClassName}
-            aria-label="Remove"
-            title="Remove"
-          >
-            <X className="h-4 w-4" />
+            <Link2 className="h-3.5 w-3.5" />
           </Button>
         )}
 
         {canReveal && (
           <Button
             onClick={handleOpenFile}
-            variant="outline"
+            variant="ghost"
             size="sm"
             className={buttonClassName}
             aria-label="Show in folder"
             title="Show in folder"
           >
-            <Folder className="h-4 w-4" />
+            <Folder className="h-3.5 w-3.5" />
+          </Button>
+        )}
+
+        {canRemove && (
+          <Button
+            onClick={() => setConfirmOpen(true)}
+            variant="ghost"
+            size="sm"
+            className={`${buttonClassName} hover:bg-red-500/10 hover:text-red-400`}
+            aria-label="Remove"
+            title="Remove"
+          >
+            <X className="h-3.5 w-3.5" />
           </Button>
         )}
       </div>

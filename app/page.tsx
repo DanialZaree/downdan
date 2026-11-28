@@ -143,6 +143,14 @@ export default function Page() {
     return { active, paused, completed };
   }, [ordered]);
 
+  const summaryParts = useMemo(() => {
+    const parts = [`${ordered.length} total`];
+    if (stats.active > 0) parts.push(`${stats.active} active`);
+    if (stats.paused > 0) parts.push(`${stats.paused} paused`);
+    if (stats.completed > 0) parts.push(`${stats.completed} completed`);
+    return parts.join(' · ');
+  }, [ordered.length, stats.active, stats.paused, stats.completed]);
+
   const handlePauseAll = async () => {
     const targets = ordered.filter(
       (d) =>
@@ -166,11 +174,11 @@ export default function Page() {
 
   if (isLoading) {
     return (
-      <div className="container mx-auto max-w-4xl">
+      <div className="mx-auto max-w-4xl px-5 py-4">
         <div className="flex h-64 items-center justify-center">
           <div className="text-center">
-            <DownloadIcon className="mx-auto mb-2 h-8 w-8 animate-pulse" />
-            <p className="text-muted-foreground">Loading downloads...</p>
+            <DownloadIcon className="text-muted-foreground mx-auto mb-2 h-6 w-6 animate-pulse" />
+            <p className="text-muted-foreground text-xs">Loading downloads…</p>
           </div>
         </div>
       </div>
@@ -178,7 +186,7 @@ export default function Page() {
   }
 
   return (
-    <div className="relative container mx-auto max-w-5xl">
+    <div className="relative mx-auto max-w-4xl space-y-3 px-5 py-4">
       {isDraggingFiles && (
         <div className="bg-background/85 fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 backdrop-blur-sm">
           <div className="border-primary/60 bg-card flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-10 py-8 shadow-lg">
@@ -190,92 +198,83 @@ export default function Page() {
           </div>
         </div>
       )}
-      <div className="bg-background sticky top-0 z-20 mb-3">
+
+      <div className="bg-background/95 sticky top-0 z-20 pb-2 backdrop-blur-sm">
         <DownloadBar setUrl={setUrl} url={url} setIsModalOpen={setIsModalOpen} />
       </div>
 
-      <div className="space-y-4 px-3">
-        {ordered.length > 0 && (
-          <div className="bg-card/60 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs">
-            <div className="text-muted-foreground flex items-center gap-3">
-              <span>
-                <strong className="text-foreground">{ordered.length}</strong> total
-              </span>
-              {stats.active > 0 && <span>{stats.active} active</span>}
-              {stats.paused > 0 && <span>{stats.paused} paused</span>}
-              {stats.completed > 0 && <span>{stats.completed} completed</span>}
-            </div>
-            <div className="flex items-center gap-1.5">
-              {stats.active > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2.5 text-xs"
-                  onClick={handlePauseAll}
-                >
-                  <Pause className="mr-1.5 h-3 w-3" />
-                  Pause All
-                </Button>
-              )}
-              {stats.paused > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2.5 text-xs"
-                  onClick={handleResumeAll}
-                >
-                  <Play className="mr-1.5 h-3 w-3" />
-                  Resume All
-                </Button>
-              )}
-              {stats.completed > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2.5 text-xs"
-                  onClick={handleClearCompleted}
-                >
-                  <Trash2 className="mr-1.5 h-3 w-3" />
-                  Clear Completed
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
+      {ordered.length > 0 && (
+        <div className="flex items-center justify-between px-0.5 text-xs">
+          <span className="text-muted-foreground tabular-nums">{summaryParts}</span>
 
-        {ordered.length === 0 ? (
-          <EmptyDownloadsIntro />
-        ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,_minmax(500px,_1fr))] gap-2">
-            <AnimatePresence initial={false}>
-              {ordered.map((item) => {
-                const highlighted = justPromotedId === item.id;
-                return (
-                  <motion.div
-                    key={item.id}
-                    layout
-                    initial={highlighted ? { opacity: 0, y: 16, scale: 0.98 } : false}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    transition={{
-                      type: 'spring',
-                      stiffness: 420,
-                      damping: 34,
-                      mass: 0.6,
-                    }}
-                    className={highlighted ? 'rounded-xl ring-2 ring-blue-500/40' : ''}
-                  >
-                    <DownloadItem download={item} />
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
+          <div className="flex items-center gap-1">
+            {stats.active > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                onClick={handlePauseAll}
+              >
+                <Pause className="mr-1 h-3 w-3" />
+                Pause all
+              </Button>
+            )}
+            {stats.paused > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                onClick={handleResumeAll}
+              >
+                <Play className="mr-1 h-3 w-3" />
+                Resume all
+              </Button>
+            )}
+            {stats.completed > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                onClick={handleClearCompleted}
+              >
+                <Trash2 className="mr-1 h-3 w-3" />
+                Clear completed
+              </Button>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {ordered.length === 0 ? (
+        <EmptyDownloadsIntro />
+      ) : (
+        <div className="flex flex-col gap-2">
+          <AnimatePresence initial={false}>
+            {ordered.map((item) => {
+              const highlighted = justPromotedId === item.id;
+              return (
+                <motion.div
+                  key={item.id}
+                  layout
+                  initial={highlighted ? { opacity: 0, y: 12 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{
+                    duration: 0.18,
+                    ease: 'easeOut',
+                  }}
+                  className={highlighted ? 'rounded-xl ring-2 ring-blue-500/40' : ''}
+                >
+                  <DownloadItem download={item} />
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
+        </div>
+      )}
 
       <DownloadSettingSheet
         setUrl={setUrl}

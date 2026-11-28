@@ -70,12 +70,26 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         } else {
           btn.disabled = true;
           btn.textContent = 'Sent';
-          chrome.runtime.sendMessage({
-            type: 'SEND_TO_DANDOWN',
-            url: item.url,
-            title: item.title || activeTab.title,
-            referrer: item.referrer || activeTab.url,
-          });
+          chrome.runtime.sendMessage(
+            {
+              type: 'SEND_TO_DANDOWN',
+              url: item.url,
+              title: item.title || activeTab.title,
+              referrer: item.referrer || activeTab.url,
+            },
+            (resp) => {
+              if (!resp?.ok) {
+                chrome.runtime.sendMessage({
+                  type: 'OPEN_CAPTURE_POPUP',
+                  url: item.url,
+                  title: item.title || activeTab.title,
+                  referrer: item.referrer || activeTab.url,
+                  kind: item.type,
+                });
+                window.close();
+              }
+            },
+          );
         }
       });
 

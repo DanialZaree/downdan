@@ -13,6 +13,16 @@ const SEGMENT_URL_RE =
 const tabMedia = new Map();
 // Short-lived bypass set when user clicks "Browser Download" in the IDM popup
 const browserBypassUrls = new Set();
+// Bounded set of download IDs already handled to avoid duplicate processing
+const handledDownloadIds = new Set();
+
+function recordHandledDownloadId(id) {
+  handledDownloadIds.add(id);
+  if (handledDownloadIds.size > 500) {
+    const oldest = handledDownloadIds.values().next().value;
+    if (oldest !== undefined) handledDownloadIds.delete(oldest);
+  }
+}
 
 async function getSettings() {
   const data = await chrome.storage.local.get({
@@ -23,34 +33,44 @@ async function getSettings() {
   return data;
 }
 
-async function isBridgeAlive() {
+async function isBridgeAlive(timeoutMs = 800) {
   try {
-    const res = await fetch(`${BRIDGE_BASE}/ping`, { method: 'GET' });
+    const res = await fetch(`${BRIDGE_BASE}/ping`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     return res.ok;
   } catch {
     return false;
   }
 }
 
-async function ensureBridgeOrWake() {
+async function waitForBridge(timeoutMs = 4500) {
   if (await isBridgeAlive()) return true;
-  try {
-    const tab = await chrome.tabs.create({ url: 'dandown://wake', active: false });
-    if (tab?.id != null) {
-      setTimeout(() => {
-        chrome.tabs.remove(tab.id).catch(() => {});
-      }, 800);
-    }
-  } catch {
-    return false;
-  }
-
-  const deadline = Date.now() + 4500;
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 400));
     if (await isBridgeAlive()) return true;
   }
   return false;
+}
+
+async function cleanupStaleWakeTabs() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    const staleIds = tabs
+      .filter((tab) => {
+        const url = tab.url || tab.pendingUrl || '';
+        return url.startsWith('dandown://');
+      })
+      .map((tab) => tab.id)
+      .filter((id) => typeof id === 'number');
+    if (staleIds.length > 0) {
+      await chrome.tabs.remove(staleIds).catch(() => {});
+    }
+  } catch {
+    // ignore tab query/removal errors
+  }
 }
 
 async function getCookieHeader(url) {
@@ -220,14 +240,30 @@ function recordMedia(tabId, url, type, referrer) {
     .catch(() => {});
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.set({ autoIntercept: true, showPopup: true, floatingButton: true });
-  chrome.contextMenus.create({
-    id: 'dandown-download-link',
-    title: 'Download with danDown',
-    contexts: ['link', 'video', 'audio'],
+chrome.runtime.onInstalled.addListener(async () => {
+  const existing = await chrome.storage.local.get(['autoIntercept', 'showPopup', 'floatingButton']);
+  const defaultsToSet = {};
+  if (existing.autoIntercept === undefined) defaultsToSet.autoIntercept = true;
+  if (existing.showPopup === undefined) defaultsToSet.showPopup = true;
+  if (existing.floatingButton === undefined) defaultsToSet.floatingButton = true;
+  if (Object.keys(defaultsToSet).length > 0) {
+    await chrome.storage.local.set(defaultsToSet);
+  }
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'dandown-download-link',
+      title: 'Download with danDown',
+      contexts: ['link', 'video', 'audio'],
+    });
   });
+  cleanupStaleWakeTabs();
 });
+
+chrome.runtime.onStartup.addListener(() => {
+  cleanupStaleWakeTabs();
+});
+
+cleanupStaleWakeTabs();
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabMedia.delete(tabId);
@@ -335,7 +371,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg?.type === 'WAKE_DANDOWN') {
-    ensureBridgeOrWake()
+    waitForBridge(4500)
       .then((alive) => sendResponse({ ok: alive }))
       .catch(() => sendResponse({ ok: false }));
     return true;
@@ -369,9 +405,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const targetUrl = info.linkUrl || info.srcUrl;
   if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
 
-  await ensureBridgeOrWake();
   const { showPopup } = await getSettings();
-  if (showPopup) {
+  const alive = showPopup ? true : await isBridgeAlive();
+  if (showPopup || !alive) {
     await openCapturePopup({
       url: targetUrl,
       referrer: tab?.url || info.pageUrl,
@@ -388,6 +424,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 chrome.downloads.onCreated.addListener(async (item) => {
+  if (!item || (item.state && item.state !== 'in_progress')) return;
+  if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
+  if (item.startTime) {
+    const startedMs = Date.parse(item.startTime);
+    if (!Number.isNaN(startedMs) && Date.now() - startedMs > 10_000) return;
+  }
+  if (handledDownloadIds.has(item.id)) return;
+
   const targetUrl = item.finalUrl || item.url;
   if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
 
@@ -402,8 +446,10 @@ chrome.downloads.onCreated.addListener(async (item) => {
   const { autoIntercept, showPopup } = await getSettings();
   if (!autoIntercept) return;
 
-  if (!(await ensureBridgeOrWake())) return;
+  // Passive check only: never open tabs or wake the desktop app on background events.
+  if (!(await isBridgeAlive())) return;
 
+  recordHandledDownloadId(item.id);
   chrome.downloads.cancel(item.id, () => {
     chrome.downloads.erase({ id: item.id });
   });

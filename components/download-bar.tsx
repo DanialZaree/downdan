@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import { DownloadIcon, FileUp, ListPlus, MoreHorizontal } from 'lucide-react';
+import { DownloadIcon, FileUp, Link2, ListPlus, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -73,6 +73,7 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
   }, [form, setUrl]);
 
   const urlError = form.formState.errors.url;
+  const hasUrl = url.trim().length > 0;
 
   const handleSubmit = async (value: z.infer<typeof urlFormSchema>) => {
     if (!value.url.trim()) {
@@ -109,9 +110,7 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
         directory: false,
         multiple: true,
         title: 'Import .torrent or URL list (.txt)',
-        filters: [
-          { name: 'Torrents & URL Lists', extensions: ['torrent', 'txt', 'lst', 'urls'] },
-        ],
+        filters: [{ name: 'Torrents & URL Lists', extensions: ['torrent', 'txt', 'lst', 'urls'] }],
       });
       const paths = Array.isArray(selected) ? selected : selected ? [selected] : [];
       if (paths.length === 0) {
@@ -142,15 +141,17 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
 
       <div
         className={cn(
-          'bg-card flex items-start justify-between gap-2 border-b border-b-transparent py-1 pr-3 pl-1',
+          'bg-card border-border flex h-10 items-center gap-1.5 rounded-lg border px-3 transition-colors focus-within:border-white/20',
           {
-            'border-b border-b-red-600/30': urlError,
+            'border-red-500/40 focus-within:border-red-500/60': urlError,
           },
         )}
       >
+        <Link2 className="text-muted-foreground h-4 w-4 shrink-0" />
+
         <Form {...form}>
           <form
-            className="flex w-full gap-2"
+            className="flex min-w-0 flex-1 items-center gap-1.5"
             onSubmit={form.handleSubmit(handleSubmit, (errors) => {
               if (errors.url?.message) {
                 toast.error(errors.url.message);
@@ -161,64 +162,77 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
               control={form.control}
               name="url"
               render={({ field }) => (
-                <FormItem className="w-full gap-1">
+                <FormItem className="min-w-0 flex-1">
                   <FormControl>
                     <Input
                       inputMode="url"
-                      placeholder="Enter a link (.zip, .mp4, .m3u8, magnet:?…) to download."
+                      placeholder="Paste download URL, .m3u8 stream, or magnet link…"
                       {...field}
                       onChange={handleUrlFieldChange}
-                      className={cn(
-                        'w-full border-none !bg-inherit shadow-none focus-visible:ring-0',
-                      )}
+                      className="placeholder:text-muted-foreground/75 h-9 w-full border-none !bg-transparent px-1.5 text-[13px] shadow-none focus-visible:ring-0"
                     />
                   </FormControl>
                 </FormItem>
               )}
             />
-            <Button
-              variant="ghost"
-              type="submit"
-              disabled={isLoading}
-              className="flex items-center"
-              title="Download now"
-              aria-label="Download now"
-            >
-              {isLoading ? <Loading className="h-4 w-4" /> : <DownloadIcon className="h-4 w-4" />}
-            </Button>
+            {hasUrl && (
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isLoading}
+                className="h-7 shrink-0 rounded-md px-2.5 text-xs font-medium"
+                title="Download now"
+                aria-label="Download now"
+              >
+                {isLoading ? (
+                  <Loading className="h-3.5 w-3.5" />
+                ) : (
+                  <>
+                    <DownloadIcon className="mr-1 h-3.5 w-3.5" />
+                    Add
+                  </>
+                )}
+              </Button>
+            )}
           </form>
         </Form>
 
-        <Button
-          type="button"
-          onClick={handleImportFile}
-          variant="ghost"
-          title="Import .torrent or .txt URL list"
-          aria-label="Import .torrent or .txt URL list"
-        >
-          <FileUp className="h-4 w-4" />
-        </Button>
+        <div className="bg-border mx-0.5 h-4 w-px shrink-0" />
 
-        <Button
-          type="button"
-          onClick={() => setBatchOpen(true)}
-          variant="ghost"
-          title="Batch URL import"
-          aria-label="Batch URL import"
-        >
-          <ListPlus className="h-4 w-4" />
-        </Button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            type="button"
+            onClick={handleImportFile}
+            variant="ghost"
+            className="text-muted-foreground hover:text-foreground h-7 w-7 p-0"
+            title="Import .torrent or .txt URL list"
+            aria-label="Import .torrent or .txt URL list"
+          >
+            <FileUp className="h-3.5 w-3.5" />
+          </Button>
 
-        <Button
-          type="button"
-          onClick={() => setIsModalOpen(true)}
-          className="flex items-center gap-1"
-          variant="ghost"
-          title="Advanced download options"
-          aria-label="Advanced download options"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </Button>
+          <Button
+            type="button"
+            onClick={() => setBatchOpen(true)}
+            variant="ghost"
+            className="text-muted-foreground hover:text-foreground h-7 w-7 p-0"
+            title="Batch URL import"
+            aria-label="Batch URL import"
+          >
+            <ListPlus className="h-3.5 w-3.5" />
+          </Button>
+
+          <Button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            variant="ghost"
+            className="text-muted-foreground hover:text-foreground h-7 w-7 p-0"
+            title="Advanced download options"
+            aria-label="Advanced download options"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
     </>
   );

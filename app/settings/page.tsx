@@ -2,30 +2,13 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import {
-  CheckCircle2,
-  FolderOpen,
-  Globe,
-  Monitor,
-  Moon,
-  RefreshCw,
-  Sun,
-  XCircle,
-} from 'lucide-react';
+import { FolderOpen, Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from '@/components/ui/accordion';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -50,6 +33,30 @@ interface Aria2StatusInfo {
   version: string | null;
   rpc_running: boolean;
   message: string;
+}
+
+function SettingRow({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-foreground text-[13px] font-medium">{title}</div>
+        {description && (
+          <p className="text-muted-foreground mt-0.5 truncate text-xs" title={description}>
+            {description}
+          </p>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
 }
 
 export default function SettingsPage() {
@@ -164,9 +171,12 @@ export default function SettingsPage() {
     }
   };
 
-  const handleApplyGlobalAria2Options = async () => {
-    const concurrent = Math.max(1, Math.min(16, Number.parseInt(globalMaxConcurrent, 10) || 5));
-    const speedMb = Number.parseFloat(globalSpeedLimitMb);
+  const handleApplyGlobalAria2Options = async (concurrentRaw?: string, speedRaw?: string) => {
+    const concurrentVal = concurrentRaw ?? globalMaxConcurrent;
+    const speedVal = speedRaw ?? globalSpeedLimitMb;
+    const concurrent = Math.max(1, Math.min(16, Number.parseInt(concurrentVal, 10) || 5));
+    setGlobalMaxConcurrent(String(concurrent));
+    const speedMb = Number.parseFloat(speedVal);
     const limitValue =
       Number.isFinite(speedMb) && speedMb > 0 ? `${Math.round(speedMb * 1024)}K` : '0';
 
@@ -177,343 +187,327 @@ export default function SettingsPage() {
           'max-overall-download-limit': limitValue,
         },
       });
-      toast.success('Updated live aria2 engine limits');
+      toast.success('Updated live engine limits');
     } catch (err) {
       toast.error('Could not update aria2 limits', { description: String(err) });
     }
   };
 
   return (
-    <div className="m-4 space-y-4">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
-        <p className="text-muted-foreground mt-2 text-sm">
-          Configure appearance, default multi-chunk download profiles, clipboard capture, and the
-          browser extension bridge.
-        </p>
-      </header>
+    <div className="mx-auto max-w-3xl space-y-6 px-6 py-5">
+      <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
 
-      <Accordion
-        type="multiple"
-        className="w-full"
-        defaultValue={['appearance', 'download-engine', 'download-builder', 'browser-extension']}
-      >
-        <AccordionItem value="download-engine">
-          <AccordionTrigger>
-            <div className="flex items-center gap-2">
-              <span>Download Engine</span>
-              <Badge variant="secondary">
-                {settings.defaultEngine === 'aria2' ? 'aria2' : 'Native Rust'}
-              </Badge>
-              {aria2Status?.available && (
-                <Badge variant="secondary" className="gap-1 text-emerald-500">
-                  <CheckCircle2 className="h-3 w-3" />
-                  aria2c ready
-                </Badge>
-              )}
-            </div>
-          </AccordionTrigger>
-          <AccordionContent className="flex flex-col gap-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="default-engine">Default Engine</Label>
-                <Select
-                  value={settings.defaultEngine}
-                  onValueChange={(v) => updateSettings({ defaultEngine: v as DownloadEngine })}
-                >
-                  <SelectTrigger id="default-engine">
-                    <SelectValue placeholder="Select engine" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="aria2">aria2 (Default — HTTP/FTP/SFTP/Magnet)</SelectItem>
-                    <SelectItem value="native">Native Rust Engine</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-muted-foreground text-xs">
-                  Magnet, .torrent, FTP, and SFTP links automatically route through aria2 even when
-                  Native is default.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="aria2-path">aria2c Binary Path (optional)</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="aria2-path"
-                    value={settings.aria2Path}
-                    onChange={(e) => updateSettings({ aria2Path: e.target.value })}
-                    placeholder={aria2Status?.binary_path || 'Auto-detect from PATH'}
-                  />
-                  <Button type="button" variant="outline" onClick={handleChooseAria2Binary}>
-                    <FolderOpen className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => refreshAria2Status(settings.aria2Path)}
-                    disabled={checkingAria2}
-                    title="Re-check aria2c"
-                  >
-                    <RefreshCw className={`h-4 w-4 ${checkingAria2 ? 'animate-spin' : ''}`} />
-                  </Button>
-                </div>
-                {aria2Status && (
-                  <p
-                    className={`text-xs ${aria2Status.available ? 'text-emerald-500' : 'text-amber-500'}`}
-                  >
-                    {aria2Status.version ? `${aria2Status.version} — ` : ''}
-                    {aria2Status.message}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="grid gap-4 border-t pt-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="global-concurrent">Max Concurrent Downloads</Label>
-                <Input
-                  id="global-concurrent"
-                  type="number"
-                  min={1}
-                  max={16}
-                  value={globalMaxConcurrent}
-                  onChange={(e) => setGlobalMaxConcurrent(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="global-speed-cap">Global Speed Cap (MB/s, blank = unlimited)</Label>
-                <Input
-                  id="global-speed-cap"
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  placeholder="Unlimited"
-                  value={globalSpeedLimitMb}
-                  onChange={(e) => setGlobalSpeedLimitMb(e.target.value)}
-                />
-              </div>
-              <div className="flex items-end">
-                <Button type="button" variant="outline" onClick={handleApplyGlobalAria2Options}>
-                  Apply Live Limits
-                </Button>
-              </div>
-            </div>
-          </AccordionContent>
-        </AccordionItem>
-        <AccordionItem value="appearance">
-          <AccordionTrigger>Appearance & Clipboard</AccordionTrigger>
-          <AccordionContent className="flex flex-col gap-5">
-            <div className="space-y-2">
-              <Label htmlFor="theme">Theme</Label>
-              <Select value={theme ?? 'system'} onValueChange={setTheme}>
-                <SelectTrigger id="theme" className="w-[220px]">
-                  <SelectValue placeholder="Select theme" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="light">
-                    <div className="flex items-center gap-2">
-                      <Sun className="h-4 w-4" />
-                      <span>Light</span>
-                    </div>
-                  </SelectItem>
-                  <SelectItem value="dark">
-                    <div className="flex items-center gap-2">
-                      <Moon className="h-4 w-4" />
-                      <span>Dark</span>
-                    </div>
-                  </SelectItem>
-                  <SelectItem value="system">
-                    <div className="flex items-center gap-2">
-                      <Monitor className="h-4 w-4" />
-                      <span>System</span>
-                    </div>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="flex items-center justify-between rounded-lg border p-3">
-              <div className="space-y-0.5">
-                <Label htmlFor="clipboard-monitor">Auto-detect links from clipboard</Label>
-                <p className="text-muted-foreground text-xs">
-                  When danDown gains focus, automatically pre-fill copied download or .m3u8 URLs.
-                </p>
-              </div>
-              <Switch
-                id="clipboard-monitor"
-                checked={settings.clipboardMonitor}
-                onCheckedChange={(checked) => updateSettings({ clipboardMonitor: checked })}
+      <section className="space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+            Download Engine
+          </h2>
+          {aria2Status && (
+            <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  aria2Status.available ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
               />
-            </div>
-          </AccordionContent>
-        </AccordionItem>
+              {aria2Status.available
+                ? aria2Status.version || 'aria2 ready'
+                : aria2Status.message || 'aria2 unavailable'}
+            </span>
+          )}
+        </div>
 
-        <AccordionItem value="download-builder">
-          <AccordionTrigger>Default Download Builder</AccordionTrigger>
-          <AccordionContent className="flex flex-col gap-4">
-            <p className="text-muted-foreground text-sm">
-              Choose default parameters applied to quick downloads, batch imports, and new download
-              sheets.
-            </p>
+        <div className="bg-card border-border divide-border divide-y rounded-xl border">
+          <SettingRow
+            title="Default engine"
+            description="Magnet, .torrent, FTP, and SFTP links always use aria2"
+          >
+            <Select
+              value={settings.defaultEngine}
+              onValueChange={(v) => updateSettings({ defaultEngine: v as DownloadEngine })}
+            >
+              <SelectTrigger id="default-engine" className="h-8 w-52 text-xs">
+                <SelectValue placeholder="Select engine" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="aria2">aria2 (Multi-protocol)</SelectItem>
+                <SelectItem value="native">Native Rust Engine</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="builder-preset">Profile Preset</Label>
-                <Select
-                  value={settings.preset}
-                  onValueChange={(v) => handlePresetChange(v as BuilderPreset)}
-                >
-                  <SelectTrigger id="builder-preset">
-                    <SelectValue placeholder="Select preset" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="default">Default (8 chunks)</SelectItem>
-                    <SelectItem value="high-throughput">High Throughput (16 chunks)</SelectItem>
-                    <SelectItem value="low-cpu">Low CPU / Gentle (2 chunks)</SelectItem>
-                    <SelectItem value="satellite">High Latency / Resilient</SelectItem>
-                    <SelectItem value="custom">Custom</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+          <SettingRow
+            title="Custom aria2c path"
+            description={aria2Status?.binary_path || 'Bundled sidecar'}
+          >
+            <Input
+              id="aria2-path"
+              value={settings.aria2Path}
+              onChange={(e) => updateSettings({ aria2Path: e.target.value })}
+              placeholder={aria2Status?.binary_path || 'Auto-detect'}
+              className="h-8 w-52 font-mono text-xs"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 p-0"
+              onClick={handleChooseAria2Binary}
+              title="Browse aria2c binary"
+              aria-label="Browse aria2c binary"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 p-0"
+              onClick={() => refreshAria2Status(settings.aria2Path)}
+              disabled={checkingAria2}
+              title="Re-check aria2c"
+              aria-label="Re-check aria2c"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingAria2 ? 'animate-spin' : ''}`} />
+            </Button>
+          </SettingRow>
 
-              <div className="space-y-2">
-                <Label htmlFor="default-dir">Default Download Folder</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="default-dir"
-                    readOnly
-                    value={settings.defaultDownloadDir}
-                    placeholder="~/Downloads/danDown (system default)"
-                  />
-                  <Button type="button" variant="outline" onClick={handleChooseDefaultDir}>
-                    <FolderOpen className="h-4 w-4" />
-                  </Button>
-                  {settings.defaultDownloadDir && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => updateSettings({ defaultDownloadDir: '' })}
-                    >
-                      Reset
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
+          <SettingRow
+            title="Max concurrent downloads"
+            description="Simultaneous active transfers (1–16)"
+          >
+            <Input
+              id="global-concurrent"
+              type="number"
+              min={1}
+              max={16}
+              value={globalMaxConcurrent}
+              onChange={(e) => setGlobalMaxConcurrent(e.target.value)}
+              onBlur={() => handleApplyGlobalAria2Options()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              className="h-8 w-20 text-right text-xs tabular-nums"
+            />
+          </SettingRow>
 
-            <div className="space-y-2">
-              <div className="flex justify-between">
-                <Label>Default Parallel Chunks (1–16)</Label>
-                <span className="text-muted-foreground text-xs">{settings.chunkCount}</span>
-              </div>
-              <Slider
-                min={1}
-                max={16}
-                step={1}
-                value={[settings.chunkCount]}
-                onValueChange={(v) => updateSettings({ preset: 'custom', chunkCount: v[0] })}
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <Label>Max Retries</Label>
-                  <span className="text-muted-foreground text-xs">{settings.maxRetries}</span>
-                </div>
-                <Slider
-                  min={0}
-                  max={20}
-                  step={1}
-                  value={[settings.maxRetries]}
-                  onValueChange={(v) => updateSettings({ preset: 'custom', maxRetries: v[0] })}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <Label>Stream Timeout (secs)</Label>
-                  <span className="text-muted-foreground text-xs">{settings.timeoutSecs}s</span>
-                </div>
-                <Slider
-                  min={10}
-                  max={120}
-                  step={5}
-                  value={[settings.timeoutSecs]}
-                  onValueChange={(v) => updateSettings({ preset: 'custom', timeoutSecs: v[0] })}
-                />
-              </div>
-            </div>
-          </AccordionContent>
-        </AccordionItem>
-
-        <AccordionItem value="browser-extension">
-          <AccordionTrigger>
-            <div className="flex items-center gap-2">
-              <span>Browser Integration</span>
-              {bridgeOnline === true && (
-                <Badge variant="secondary" className="gap-1 text-emerald-500">
-                  <CheckCircle2 className="h-3 w-3" />
-                  Bridge Active (127.0.0.1:17890)
-                </Badge>
-              )}
-              {bridgeOnline === false && (
-                <Badge variant="secondary" className="gap-1 text-amber-500">
-                  <XCircle className="h-3 w-3" />
-                  Bridge Offline
-                </Badge>
-              )}
-            </div>
-          </AccordionTrigger>
-          <AccordionContent className="flex flex-col gap-3">
-            <p className="text-muted-foreground text-sm">
-              Automatically intercept downloads from Chrome, Edge, Brave, or Firefox (including
-              session cookies, Referer, and User-Agent headers) using the bundled WebExtension in{' '}
-              <code className="bg-muted rounded px-1.5 py-0.5 text-xs">browser-extension/</code>.
-            </p>
-            <ol className="text-muted-foreground list-inside list-decimal space-y-1 text-xs">
-              <li>
-                Open <code className="text-foreground">chrome://extensions</code> or{' '}
-                <code className="text-foreground">edge://extensions</code> and enable{' '}
-                <b>Developer mode</b>.
-              </li>
-              <li>
-                Click <b>Load unpacked</b> and select the{' '}
-                <code className="text-foreground">browser-extension</code> folder inside your
-                danDown project directory.
-              </li>
-              <li>
-                Toggle auto-intercept in the extension popup or right-click any link and choose{' '}
-                <b>Download with danDown</b>.
-              </li>
-            </ol>
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2">
-                <Globe className="text-muted-foreground h-4 w-4" />
-                <span className="text-muted-foreground text-xs">
-                  Local capture endpoint: <code>http://127.0.0.1:17890/download</code>
-                </span>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={async () => {
-                  try {
-                    const extPath = await invoke<string>('open_extension_folder');
-                    toast.success('Opened extension folder', { description: extPath });
-                  } catch (err) {
-                    toast.error('Could not open extension folder', { description: String(err) });
+          <SettingRow title="Global speed cap" description="Leave empty for unlimited bandwidth">
+            <div className="relative flex items-center">
+              <Input
+                id="global-speed-cap"
+                type="number"
+                min={0}
+                step="0.5"
+                placeholder="Unlimited"
+                value={globalSpeedLimitMb}
+                onChange={(e) => setGlobalSpeedLimitMb(e.target.value)}
+                onBlur={() => handleApplyGlobalAria2Options()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
                   }
                 }}
-              >
-                <FolderOpen className="mr-1.5 h-3.5 w-3.5" />
-                Open Extension Folder
-              </Button>
+                className="h-8 w-32 pr-11 text-right text-xs tabular-nums"
+              />
+              <span className="text-muted-foreground pointer-events-none absolute right-2.5 text-[11px]">
+                MB/s
+              </span>
             </div>
-          </AccordionContent>
-        </AccordionItem>
-      </Accordion>
+          </SettingRow>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="px-1">
+          <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+            Appearance & Behavior
+          </h2>
+        </div>
+
+        <div className="bg-card border-border divide-border divide-y rounded-xl border">
+          <SettingRow title="Theme" description="Interface color scheme">
+            <Select value={theme ?? 'system'} onValueChange={setTheme}>
+              <SelectTrigger id="theme" className="h-8 w-36 text-xs">
+                <SelectValue placeholder="Select theme" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="light">
+                  <div className="flex items-center gap-2">
+                    <Sun className="h-3.5 w-3.5" />
+                    <span>Light</span>
+                  </div>
+                </SelectItem>
+                <SelectItem value="dark">
+                  <div className="flex items-center gap-2">
+                    <Moon className="h-3.5 w-3.5" />
+                    <span>Dark</span>
+                  </div>
+                </SelectItem>
+                <SelectItem value="system">
+                  <div className="flex items-center gap-2">
+                    <Monitor className="h-3.5 w-3.5" />
+                    <span>System</span>
+                  </div>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+
+          <SettingRow
+            title="Clipboard auto-capture"
+            description="Pre-fill copied download or stream links when window focuses"
+          >
+            <Switch
+              id="clipboard-monitor"
+              checked={settings.clipboardMonitor}
+              onCheckedChange={(checked) => updateSettings({ clipboardMonitor: checked })}
+            />
+          </SettingRow>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="px-1">
+          <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+            Transfer Defaults
+          </h2>
+        </div>
+
+        <div className="bg-card border-border divide-border divide-y rounded-xl border">
+          <SettingRow
+            title="Download folder"
+            description={settings.defaultDownloadDir || 'Default system Downloads folder'}
+          >
+            {settings.defaultDownloadDir && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => updateSettings({ defaultDownloadDir: '' })}
+              >
+                Reset
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={handleChooseDefaultDir}
+            >
+              Choose…
+            </Button>
+          </SettingRow>
+
+          <SettingRow title="Connection profile" description="Preset concurrency and retry tuning">
+            <Select
+              value={settings.preset}
+              onValueChange={(v) => handlePresetChange(v as BuilderPreset)}
+            >
+              <SelectTrigger id="builder-preset" className="h-8 w-48 text-xs">
+                <SelectValue placeholder="Select preset" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">Default (8 chunks)</SelectItem>
+                <SelectItem value="high-throughput">High Throughput (16)</SelectItem>
+                <SelectItem value="low-cpu">Low CPU / Gentle (2)</SelectItem>
+                <SelectItem value="satellite">High Latency / Resilient</SelectItem>
+                <SelectItem value="custom">Custom</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+
+          <SettingRow title="Parallel connections" description="Segments per download">
+            <Slider
+              className="w-36"
+              min={1}
+              max={16}
+              step={1}
+              value={[settings.chunkCount]}
+              onValueChange={(v) => updateSettings({ preset: 'custom', chunkCount: v[0] })}
+            />
+            <span className="text-muted-foreground w-8 text-right text-xs tabular-nums">
+              {settings.chunkCount}
+            </span>
+          </SettingRow>
+
+          <SettingRow title="Max retries" description="Automatic retry attempts per segment">
+            <Slider
+              className="w-36"
+              min={0}
+              max={20}
+              step={1}
+              value={[settings.maxRetries]}
+              onValueChange={(v) => updateSettings({ preset: 'custom', maxRetries: v[0] })}
+            />
+            <span className="text-muted-foreground w-8 text-right text-xs tabular-nums">
+              {settings.maxRetries}
+            </span>
+          </SettingRow>
+
+          <SettingRow
+            title="Stream timeout"
+            description="Seconds before stalling connection resets"
+          >
+            <Slider
+              className="w-36"
+              min={10}
+              max={120}
+              step={5}
+              value={[settings.timeoutSecs]}
+              onValueChange={(v) => updateSettings({ preset: 'custom', timeoutSecs: v[0] })}
+            />
+            <span className="text-muted-foreground w-8 text-right text-xs tabular-nums">
+              {settings.timeoutSecs}s
+            </span>
+          </SettingRow>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+            Browser Integration
+          </h2>
+          {bridgeOnline !== null && (
+            <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  bridgeOnline ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              {bridgeOnline ? 'Connected · 127.0.0.1:17890' : 'Bridge Offline'}
+            </span>
+          )}
+        </div>
+
+        <div className="bg-card border-border divide-border divide-y rounded-xl border">
+          <SettingRow
+            title="Chrome / Edge extension"
+            description="Load unpacked from the extension folder in chrome://extensions"
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              onClick={async () => {
+                try {
+                  const extPath = await invoke<string>('open_extension_folder');
+                  toast.success('Opened extension folder', { description: extPath });
+                } catch (err) {
+                  toast.error('Could not open extension folder', { description: String(err) });
+                }
+              }}
+            >
+              <FolderOpen className="mr-1.5 h-3.5 w-3.5" />
+              Open Extension Folder
+            </Button>
+          </SettingRow>
+        </div>
+      </section>
     </div>
   );
 }

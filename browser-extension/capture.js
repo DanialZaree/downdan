@@ -71,6 +71,53 @@ const netAreaEl = document.getElementById('net-area');
 const netLineEl = document.getElementById('net-line');
 
 const BRIDGE_BASE = 'http://127.0.0.1:17890';
+const WAKE_COOLDOWN_MS = 10_000;
+let wakeInFlight = null;
+let lastWakeAttemptAt = 0;
+
+async function pingBridge(timeoutMs = 500) {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/ping`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function wakeDanDownInPopup() {
+  if (await pingBridge(500)) return true;
+  if (wakeInFlight) return wakeInFlight;
+
+  wakeInFlight = (async () => {
+    try {
+      if (Date.now() - lastWakeAttemptAt >= WAKE_COOLDOWN_MS) {
+        lastWakeAttemptAt = Date.now();
+        const iframe = document.createElement('iframe');
+        iframe.style.display = 'none';
+        iframe.setAttribute('aria-hidden', 'true');
+        iframe.src = 'dandown://wake';
+        document.body.appendChild(iframe);
+        setTimeout(() => {
+          iframe.remove();
+        }, 1500);
+      }
+
+      const deadline = Date.now() + 4500;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 350));
+        if (await pingBridge(500)) return true;
+      }
+      return false;
+    } finally {
+      wakeInFlight = null;
+    }
+  })();
+
+  return wakeInFlight;
+}
 
 const segmentsSummaryEl = document.getElementById('segments-summary');
 const segmentsBarEl = document.getElementById('segments-bar');
@@ -938,7 +985,7 @@ function pollProgress() {
   );
 }
 
-function startDownloadFlow(startPaused, retriedAfterWake = false) {
+async function startDownloadFlow(startPaused, retriedAfterWake = false) {
   if (!captureData) return;
   const targetUrl = urlInputEl.value.trim() || captureData.url;
   if (!/^https?:\/\//i.test(targetUrl) && !/^magnet:/i.test(targetUrl)) {
@@ -957,6 +1004,20 @@ function startDownloadFlow(startPaused, retriedAfterWake = false) {
   if (rememberPathEl.checked && dir) {
     categoryPaths[selectedCategory] = dir;
     chrome.storage.local.set({ categoryPaths });
+  }
+
+  if (!retriedAfterWake && !(await pingBridge(500))) {
+    btnStart.textContent = 'Waking danDown…';
+    const awake = await wakeDanDownInPopup();
+    if (!awake) {
+      btnStart.disabled = false;
+      btnLater.disabled = false;
+      btnStart.textContent = 'Start download';
+      showP1Error('Could not reach danDown. Make sure the desktop app is installed/running.');
+      return;
+    }
+    btnStart.textContent = startPaused ? 'Queueing…' : 'Starting…';
+    retriedAfterWake = true;
   }
 
   chrome.runtime.sendMessage(
@@ -979,8 +1040,8 @@ function startDownloadFlow(startPaused, retriedAfterWake = false) {
         }
       } else if (!retriedAfterWake) {
         btnStart.textContent = 'Waking danDown…';
-        chrome.runtime.sendMessage({ type: 'WAKE_DANDOWN' }, (wakeResp) => {
-          if (wakeResp?.ok) {
+        wakeDanDownInPopup().then((ok) => {
+          if (ok) {
             startDownloadFlow(startPaused, true);
           } else {
             btnStart.disabled = false;
@@ -1047,6 +1108,9 @@ btnBrowse.addEventListener('click', async () => {
   btnBrowse.disabled = true;
   showP1Error('');
   try {
+    if (!(await pingBridge(500))) {
+      await wakeDanDownInPopup();
+    }
     const res = await fetch(
       `${BRIDGE_BASE}/pick-folder?dir=${encodeURIComponent(saveDirEl.value.trim())}`,
       { method: 'POST' },
