@@ -15,6 +15,8 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
+import { getAppSettings } from '@/lib/app-settings';
+import { checkForAppUpdates, UPDATE_STATUS_EVENT, type UpdateCheckResult } from '@/lib/updater';
 import { cn } from '@/lib/utils';
 import { iconForMime, labelForMime } from '@/utils/mime-utils';
 
@@ -25,6 +27,7 @@ export default function AppSidebar() {
   const router = useRouter();
   const { downloads, selectedMimeType, setSelectedMimeType } = useDownloads();
   const [bridgeOnline, setBridgeOnline] = useState<boolean | null>(null);
+  const [updateAvailableVersion, setUpdateAvailableVersion] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -42,6 +45,32 @@ export default function AppSidebar() {
     return () => {
       active = false;
       clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (getAppSettings().autoCheckUpdates) {
+      checkForAppUpdates()
+        .then((res) => {
+          if (active) {
+            setUpdateAvailableVersion(res.hasUpdate ? res.latestVersion : null);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const onUpdateStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<UpdateCheckResult>).detail;
+      if (detail) {
+        setUpdateAvailableVersion(detail.hasUpdate ? detail.latestVersion : null);
+      }
+    };
+
+    window.addEventListener(UPDATE_STATUS_EVENT, onUpdateStatus);
+    return () => {
+      active = false;
+      window.removeEventListener(UPDATE_STATUS_EVENT, onUpdateStatus);
     };
   }, []);
 
@@ -166,6 +195,15 @@ export default function AppSidebar() {
 
         <SidebarGroup className="border-border/60 mt-auto border-t pt-2 pb-2">
           <SidebarGroupContent>
+            {updateAvailableVersion && (
+              <Link
+                href="/settings"
+                className="mb-1 flex h-8 items-center justify-between rounded-lg border border-blue-500/20 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-500/15"
+              >
+                <span>Update available</span>
+                <span className="tabular-nums">v{updateAvailableVersion}</span>
+              </Link>
+            )}
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton

@@ -33,8 +33,32 @@
         margin-top: 9px;
       }
       .row input[type='checkbox'] {
-        accent-color: #fafafa;
+        appearance: none;
+        -webkit-appearance: none;
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        border-radius: 4px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background-color: #1f1f22;
         cursor: pointer;
+        flex-shrink: 0;
+        display: inline-grid;
+        place-content: center;
+        transition:
+          background-color 140ms ease,
+          border-color 140ms ease;
+      }
+      .row input[type='checkbox']:hover {
+        border-color: rgba(255, 255, 255, 0.42);
+      }
+      .row input[type='checkbox']:checked {
+        background-color: #ffffff;
+        border-color: #ffffff;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23121212' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='2.2 6.2 4.8 8.8 9.8 3.4'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: center;
+        background-size: 11px 11px;
       }
       .badge {
         font-size: 11px;
@@ -114,6 +138,20 @@
         opacity: 0.5;
         cursor: default;
       }
+      .btn-secondary-full {
+        width: 100%;
+        margin-top: 12px;
+        background: #1d1d1d;
+        color: #f2f2f3;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .btn-secondary-full:hover {
+        background: #26262a;
+      }
     </style>
   </head>
   <body>
@@ -138,11 +176,21 @@
       <label for="toggle-floating" style="font-size: 12px">Floating video/audio button</label>
       <input id="toggle-floating" type="checkbox" checked />
     </div>
+    <div class="row">
+      <label for="toggle-selection-pill" style="font-size: 12px"
+        >Left-click selection download pill</label
+      >
+      <input id="toggle-selection-pill" type="checkbox" checked />
+    </div>
 
     <div class="section-title">Detected Media on This Tab</div>
     <div id="media-list" class="media-list">
       <p id="media-empty">No streams detected yet. Play a video or track to capture it.</p>
     </div>
+
+    <button id="btn-all-links" type="button" class="btn-secondary-full">
+      Download all links on page
+    </button>
 
     <script src="popup.js"></script>
   </body>

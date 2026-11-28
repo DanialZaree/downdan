@@ -2,14 +2,17 @@ const statusEl = document.getElementById('status');
 const toggleIntercept = document.getElementById('toggle-intercept');
 const togglePopup = document.getElementById('toggle-popup');
 const toggleFloating = document.getElementById('toggle-floating');
+const toggleSelectionPill = document.getElementById('toggle-selection-pill');
 const mediaListEl = document.getElementById('media-list');
+const btnAllLinks = document.getElementById('btn-all-links');
 
 chrome.storage.local.get(
-  { autoIntercept: true, showPopup: true, floatingButton: true },
+  { autoIntercept: true, showPopup: true, floatingButton: true, selectionPill: true },
   (prefs) => {
     toggleIntercept.checked = Boolean(prefs.autoIntercept);
     togglePopup.checked = Boolean(prefs.showPopup);
     toggleFloating.checked = Boolean(prefs.floatingButton);
+    toggleSelectionPill.checked = prefs.selectionPill !== false;
   },
 );
 
@@ -21,6 +24,9 @@ togglePopup.addEventListener('change', () => {
 });
 toggleFloating.addEventListener('change', () => {
   chrome.storage.local.set({ floatingButton: toggleFloating.checked });
+});
+toggleSelectionPill.addEventListener('change', () => {
+  chrome.storage.local.set({ selectionPill: toggleSelectionPill.checked });
 });
 
 fetch('http://127.0.0.1:17890/ping')
@@ -36,6 +42,27 @@ fetch('http://127.0.0.1:17890/ping')
 chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   const activeTab = tabs[0];
   if (!activeTab?.id) return;
+
+  btnAllLinks?.addEventListener('click', () => {
+    btnAllLinks.disabled = true;
+    chrome.runtime.sendMessage(
+      {
+        type: 'OPEN_BATCH_FROM_TAB',
+        tabId: activeTab.id,
+        pageUrl: activeTab.url || '',
+        pageTitle: activeTab.title || '',
+        mode: 'all',
+      },
+      (resp) => {
+        if (resp?.ok) {
+          window.close();
+        } else {
+          btnAllLinks.disabled = false;
+          btnAllLinks.textContent = resp?.error || 'No downloadable links found';
+        }
+      },
+    );
+  });
 
   chrome.runtime.sendMessage({ type: 'GET_TAB_MEDIA', tabId: activeTab.id }, (resp) => {
     const items = resp?.items || [];

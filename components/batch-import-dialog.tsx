@@ -1,8 +1,8 @@
 'use client';
 
 import { invoke } from '@tauri-apps/api/core';
-import { ListPlus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ClipboardPaste, ListPlus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -26,17 +26,54 @@ interface BatchResult {
 interface BatchImportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialText?: string;
 }
 
-export function BatchImportDialog({ open, onOpenChange }: BatchImportDialogProps) {
+export function BatchImportDialog({ open, onOpenChange, initialText }: BatchImportDialogProps) {
   const [rawText, setRawText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    if (initialText && initialText.trim()) {
+      setRawText(initialText);
+      return;
+    }
+
+    let cancelled = false;
+    navigator.clipboard
+      ?.readText()
+      .then((clip) => {
+        if (cancelled || !clip) return;
+        if (extractUrlsFromText(clip).length > 0) {
+          setRawText((prev) => (prev.trim() ? prev : clip));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, initialText]);
+
   const detectedUrls = useMemo(() => extractUrlsFromText(rawText), [rawText]);
+
+  const handlePasteClipboard = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip.trim()) {
+        toast.info('Clipboard is empty');
+        return;
+      }
+      setRawText((prev) => (prev.trim() ? `${prev.trimEnd()}\n${clip}` : clip));
+    } catch {
+      toast.error('Could not read clipboard');
+    }
+  };
 
   const handleImport = async () => {
     if (detectedUrls.length === 0) {
-      toast.error('No valid HTTP/HTTPS URLs found');
+      toast.error('No valid download URLs found');
       return;
     }
 
@@ -82,17 +119,29 @@ export function BatchImportDialog({ open, onOpenChange }: BatchImportDialogProps
             Batch URL Import
           </DialogTitle>
           <DialogDescription>
-            Paste multiple URLs (one per line) or any text containing links. danDown will
-            automatically extract and deduplicate valid HTTP/HTTPS links.
+            Paste multiple URLs (Ctrl+V, one per line) or any text containing links. danDown
+            automatically extracts and deduplicates valid links.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <Label htmlFor="batch-urls">Links</Label>
-            <span className="text-muted-foreground text-xs">
-              {detectedUrls.length} valid URL{detectedUrls.length === 1 ? '' : 's'} detected
-            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handlePasteClipboard}
+                className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
+              >
+                <ClipboardPaste className="mr-1 h-3 w-3" />
+                Paste clipboard
+              </Button>
+              <span className="text-muted-foreground text-xs tabular-nums">
+                {detectedUrls.length} valid URL{detectedUrls.length === 1 ? '' : 's'} detected
+              </span>
+            </div>
           </div>
           <textarea
             id="batch-urls"

@@ -11,6 +11,171 @@ use crate::{
     repository::download::DownloadRepository,
 };
 
+const DISABLED_STARTUP_MARKER: &str = "autostart_user_disabled";
+
+#[cfg(target_os = "macos")]
+fn launch_agent_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .home_dir()
+        .ok()
+        .map(|h| h.join("Library/LaunchAgents/com.dandown.app.plist"))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn autostart_desktop_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .home_dir()
+        .ok()
+        .map(|h| h.join(".config/autostart/dandown.desktop"))
+}
+
+pub fn is_startup_registered(app: &tauri::AppHandle) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("reg.exe")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "danDown",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        launch_agent_path(app).map(|p| p.is_file()).unwrap_or(false)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        autostart_desktop_path(app)
+            .map(|p| p.is_file())
+            .unwrap_or(false)
+    }
+}
+
+pub fn apply_startup_registration(app: &tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_str = exe.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if enabled {
+            let cmd_val = format!("\"{exe_str}\" --background");
+            let out = std::process::Command::new("reg.exe")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "danDown",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &cmd_val,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            }
+        } else {
+            let _ = std::process::Command::new("reg.exe")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "danDown",
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(plist_path) = launch_agent_path(app) {
+            if enabled {
+                if let Some(parent) = plist_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let plist = format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.dandown.app</string>
+<key>ProgramArguments</key><array><string>{exe_str}</string><string>--background</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+"#
+                );
+                std::fs::write(&plist_path, plist).map_err(|e| e.to_string())?;
+            } else {
+                let _ = std::fs::remove_file(&plist_path);
+            }
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(desktop_path) = autostart_desktop_path(app) {
+            if enabled {
+                if let Some(parent) = desktop_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let entry = format!(
+                    "[Desktop Entry]\nType=Application\nName=danDown\nExec=\"{exe_str}\" --background\nX-GNOME-Autostart-enabled=true\n"
+                );
+                std::fs::write(&desktop_path, entry).map_err(|e| e.to_string())?;
+            } else {
+                let _ = std::fs::remove_file(&desktop_path);
+            }
+        }
+    }
+
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let _ = std::fs::create_dir_all(&data_dir);
+        let marker = data_dir.join(DISABLED_STARTUP_MARKER);
+        if enabled {
+            let _ = std::fs::remove_file(marker);
+        } else {
+            let _ = std::fs::write(marker, b"1");
+        }
+    }
+
+    Ok(enabled)
+}
+
+pub fn ensure_default_startup(app: &tauri::AppHandle) {
+    let disabled = app
+        .path()
+        .app_data_dir()
+        .map(|d| d.join(DISABLED_STARTUP_MARKER).exists())
+        .unwrap_or(false);
+    if !disabled {
+        let _ = apply_startup_registration(app, true);
+    }
+}
+
+#[tauri::command]
+pub fn get_startup_enabled(app: tauri::AppHandle) -> bool {
+    is_startup_registered(&app)
+}
+
+#[tauri::command]
+pub fn set_startup_enabled(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    apply_startup_registration(&app, enabled)
+}
+
 #[tauri::command]
 pub async fn check_aria2_status(custom_path: Option<String>) -> Aria2StatusInfo {
     aria2::check_status(custom_path).await

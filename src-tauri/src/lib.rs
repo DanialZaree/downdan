@@ -10,7 +10,7 @@ use std::{
 
 use log::warn;
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, RunEvent,
 };
@@ -96,42 +96,42 @@ fn register_url_protocol() {
         .output();
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "Show danDown", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "Open danDown", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit danDown", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
 
     let mut builder = TrayIconBuilder::with_id("danDown-tray")
         .menu(&menu)
         .tooltip("danDown Download Manager")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
-            }
+            "show" => show_main_window(app),
             "quit" => {
                 let _ = dispatch!(registry, CloseRequested);
             }
             _ => {}
         })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
-                let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
             }
+            | TrayIconEvent::DoubleClick { .. } => {
+                show_main_window(tray.app_handle());
+            }
+            _ => {}
         });
 
     if let Some(icon) = app.default_window_icon() {
@@ -180,6 +180,8 @@ pub async fn run() {
             command::update_download_url,
             command::check_aria2_status,
             command::open_extension_folder,
+            command::get_startup_enabled,
+            command::set_startup_enabled,
             command::get_download_list,
             command::resume_download,
             command::pause_download,
@@ -224,9 +226,11 @@ pub async fn run() {
             });
 
             bridge::spawn_browser_bridge();
+            command::ensure_default_startup(app.app_handle());
 
             if is_silent_wake && TRAY_AVAILABLE.load(Ordering::SeqCst) {
                 if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_skip_taskbar(true);
                     let _ = window.hide();
                 }
             }
@@ -238,6 +242,7 @@ pub async fn run() {
                 if TRAY_AVAILABLE.load(Ordering::SeqCst) {
                     // Minimize to system tray so active downloads continue in the background.
                     api.prevent_close();
+                    let _ = window.set_skip_taskbar(true);
                     let _ = window.hide();
                 } else {
                     let _ = dispatch!(registry, CloseRequested);

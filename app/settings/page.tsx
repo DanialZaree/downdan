@@ -2,11 +2,14 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
+import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { FolderOpen, Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useDownloads } from '@/components/download-context';
+import { Status } from '@/components/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -24,6 +27,12 @@ import {
   PRESET_CONFIGS,
   saveAppSettings,
 } from '@/lib/app-settings';
+import {
+  checkForAppUpdates,
+  getCurrentAppVersion,
+  UPDATE_STATUS_EVENT,
+  type UpdateCheckResult,
+} from '@/lib/updater';
 
 import type { AppSettings, BuilderPreset, DownloadEngine } from '@/lib/app-settings';
 
@@ -61,12 +70,20 @@ function SettingRow({
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
+  const { downloads } = useDownloads();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [bridgeOnline, setBridgeOnline] = useState<boolean | null>(null);
   const [aria2Status, setAria2Status] = useState<Aria2StatusInfo | null>(null);
   const [checkingAria2, setCheckingAria2] = useState(false);
   const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('5');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
+
+  const [currentVersion, setCurrentVersion] = useState('0.1.6');
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [startingUpdateDownload, setStartingUpdateDownload] = useState(false);
+  const [startupEnabled, setStartupEnabled] = useState(true);
 
   const refreshAria2Status = useCallback(async (customPath: string) => {
     setCheckingAria2(true);
@@ -93,12 +110,46 @@ export default function SettingsPage() {
     }).catch(() => {});
   }, []);
 
+  const handleCheckUpdates = useCallback(async (force = false) => {
+    setCheckingUpdates(true);
+    setUpdateError(null);
+    try {
+      const res = await checkForAppUpdates({ force });
+      setCurrentVersion(res.currentVersion);
+      setUpdateInfo(res);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
+
   useEffect(() => {
     const loaded = getAppSettings();
     setSettings(loaded);
     refreshAria2Status(loaded.aria2Path);
     syncDefaultsToBridge(loaded);
-  }, [refreshAria2Status, syncDefaultsToBridge]);
+
+    getCurrentAppVersion()
+      .then(setCurrentVersion)
+      .catch(() => {});
+    invoke<boolean>('get_startup_enabled')
+      .then(setStartupEnabled)
+      .catch(() => {});
+    if (loaded.autoCheckUpdates) {
+      void handleCheckUpdates(false);
+    }
+
+    const onUpdateStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<UpdateCheckResult>).detail;
+      if (detail) {
+        setCurrentVersion(detail.currentVersion);
+        setUpdateInfo(detail);
+      }
+    };
+    window.addEventListener(UPDATE_STATUS_EVENT, onUpdateStatus);
+    return () => window.removeEventListener(UPDATE_STATUS_EVENT, onUpdateStatus);
+  }, [handleCheckUpdates, refreshAria2Status, syncDefaultsToBridge]);
 
   useEffect(() => {
     let active = true;
@@ -118,6 +169,69 @@ export default function SettingsPage() {
       active = false;
     };
   }, []);
+
+  const matchedUpdateDownload = useMemo(() => {
+    const asset = updateInfo?.asset;
+    if (!asset) return null;
+    return (
+      downloads.find((d) => d.url === asset.browser_download_url || d.file_name === asset.name) ??
+      null
+    );
+  }, [downloads, updateInfo]);
+
+  const updateDownloadPct = useMemo(() => {
+    if (!matchedUpdateDownload || matchedUpdateDownload.total_bytes <= 0) return 0;
+    return Math.min(
+      100,
+      Math.round(
+        (matchedUpdateDownload.downloaded_bytes / matchedUpdateDownload.total_bytes) * 100,
+      ),
+    );
+  }, [matchedUpdateDownload]);
+
+  const handleDownloadUpdate = async () => {
+    if (!updateInfo) return;
+    const asset = updateInfo.asset;
+    if (!asset) {
+      try {
+        await openUrl(updateInfo.releaseUrl);
+      } catch (err) {
+        toast.error('Could not open release page', { description: String(err) });
+      }
+      return;
+    }
+
+    setStartingUpdateDownload(true);
+    try {
+      await invoke('add_new_download', {
+        url: asset.browser_download_url,
+        options: {
+          file_name: asset.name,
+          chunk_count: settings.chunkCount,
+          max_retries: settings.maxRetries,
+          backoff_factor: settings.backoffFactor,
+          timeout_secs: settings.timeoutSecs,
+          engine: settings.defaultEngine,
+          aria2_path: settings.aria2Path || undefined,
+          ...(settings.defaultDownloadDir ? { file_path: settings.defaultDownloadDir } : {}),
+        },
+      });
+      toast.success(`Downloading ${asset.name}`);
+    } catch (err) {
+      toast.error('Failed to start update download', { description: String(err) });
+    } finally {
+      setStartingUpdateDownload(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!matchedUpdateDownload) return;
+    try {
+      await openPath(matchedUpdateDownload.file_path);
+    } catch (err) {
+      toast.error('Could not launch installer', { description: String(err) });
+    }
+  };
 
   const updateSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => {
@@ -193,9 +307,111 @@ export default function SettingsPage() {
     }
   };
 
+  const isUpdateReady =
+    matchedUpdateDownload?.status === Status.Completed && matchedUpdateDownload.file_exist;
+  const isUpdateDownloading =
+    matchedUpdateDownload &&
+    (matchedUpdateDownload.status === Status.Downloading ||
+      matchedUpdateDownload.status === Status.Queued ||
+      matchedUpdateDownload.status === Status.Trying);
+
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-6 py-5">
       <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
+
+      <section className="space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+            Updates
+          </h2>
+          <span className="text-muted-foreground text-xs tabular-nums">v{currentVersion}</span>
+        </div>
+
+        <div className="bg-card border-border divide-border divide-y rounded-xl border">
+          {updateInfo?.hasUpdate ? (
+            <SettingRow
+              title={`danDown v${updateInfo.latestVersion} available`}
+              description={
+                updateInfo.asset
+                  ? `${updateInfo.asset.name} · ${(updateInfo.asset.size / (1024 * 1024)).toFixed(1)} MB`
+                  : 'New release available on GitHub'
+              }
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground h-8 text-xs"
+                onClick={() => {
+                  openUrl(updateInfo.releaseUrl).catch(() => {});
+                }}
+              >
+                Release notes
+              </Button>
+              {isUpdateReady ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 text-xs"
+                  onClick={handleInstallUpdate}
+                >
+                  Install Update
+                </Button>
+              ) : isUpdateDownloading ? (
+                <Button type="button" variant="outline" size="sm" className="h-8 text-xs" disabled>
+                  Downloading… {updateDownloadPct}%
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 text-xs"
+                  disabled={startingUpdateDownload}
+                  onClick={handleDownloadUpdate}
+                >
+                  Download Update
+                </Button>
+              )}
+            </SettingRow>
+          ) : (
+            <SettingRow
+              title="Application updates"
+              description={
+                updateError
+                  ? updateError
+                  : updateInfo
+                    ? `danDown v${currentVersion} is up to date`
+                    : `Current version v${currentVersion}`
+              }
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                disabled={checkingUpdates}
+                onClick={() => handleCheckUpdates(true)}
+              >
+                <RefreshCw
+                  className={`mr-1.5 h-3.5 w-3.5 ${checkingUpdates ? 'animate-spin' : ''}`}
+                />
+                {checkingUpdates ? 'Checking…' : 'Check for updates'}
+              </Button>
+            </SettingRow>
+          )}
+
+          <SettingRow
+            title="Automatic update checks"
+            description="Check GitHub Releases on startup"
+          >
+            <Switch
+              id="auto-check-updates"
+              checked={settings.autoCheckUpdates}
+              onCheckedChange={(checked) => updateSettings({ autoCheckUpdates: checked })}
+            />
+          </SettingRow>
+        </div>
+      </section>
 
       <section className="space-y-2">
         <div className="flex items-center justify-between px-1">
@@ -352,6 +568,28 @@ export default function SettingsPage() {
                 </SelectItem>
               </SelectContent>
             </Select>
+          </SettingRow>
+
+          <SettingRow
+            title="Launch at system startup"
+            description="Start danDown in the background (system tray) when you sign in; closing the window keeps it running in the tray"
+          >
+            <Switch
+              id="launch-at-startup"
+              checked={startupEnabled}
+              onCheckedChange={async (checked) => {
+                setStartupEnabled(checked);
+                try {
+                  await invoke('set_startup_enabled', { enabled: checked });
+                  toast.success(
+                    checked ? 'Enabled launch at startup' : 'Disabled launch at startup',
+                  );
+                } catch (err) {
+                  setStartupEnabled(!checked);
+                  toast.error('Could not update startup setting', { description: String(err) });
+                }
+              }}
+            />
           </SettingRow>
 
           <SettingRow

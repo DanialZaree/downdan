@@ -351,26 +351,118 @@ pub fn to_rpc_options(
     }
 }
 
+fn percent_decode_uri_component(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Ok(hi), Ok(lo)) = (
+                u8::from_str_radix(&input[i + 1..i + 2], 16),
+                u8::from_str_radix(&input[i + 2..i + 3], 16),
+            ) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_cd_filename_value(raw: &str) -> Option<String> {
+    let mut plain: Option<String> = None;
+    for part in raw.split(';') {
+        let trimmed = part.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("filename*=") {
+            if let Some((_, val)) = trimmed.split_once('=') {
+                let v = val.trim().trim_matches('"').trim_matches('\'');
+                let v = v
+                    .strip_prefix("UTF-8''")
+                    .or_else(|| v.strip_prefix("utf-8''"))
+                    .unwrap_or(v);
+                let decoded = percent_decode_uri_component(v);
+                let clean = decoded.rsplit(['/', '\\']).next().unwrap_or(&decoded).trim();
+                if !clean.is_empty() {
+                    return Some(clean.to_string());
+                }
+            }
+        } else if lower.starts_with("filename=") {
+            if let Some((_, val)) = trimmed.split_once('=') {
+                let v = val.trim().trim_matches('"').trim_matches('\'');
+                let decoded = percent_decode_uri_component(v);
+                let clean = decoded.rsplit(['/', '\\']).next().unwrap_or(&decoded).trim();
+                if !clean.is_empty() {
+                    plain = Some(clean.to_string());
+                }
+            }
+        }
+    }
+    plain
+}
+
 pub fn infer_name_from_uri(url: &str) -> (String, String) {
     if url.to_ascii_lowercase().starts_with("magnet:") {
         let dn = url
             .split('&')
             .find_map(|part| part.trim_start_matches("magnet:?").strip_prefix("dn="))
-            .map(|raw| raw.replace('+', " "))
+            .map(|raw| percent_decode_uri_component(raw))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "magnet-download".to_string());
         return (dn, "torrent".to_string());
     }
 
-    let path_name = url
+    if let Some((_, query)) = url.split_once('?') {
+        let mut cd_candidate: Option<String> = None;
+        let mut param_candidate: Option<String> = None;
+        for pair in query.split('&') {
+            let Some((raw_k, raw_v)) = pair.split_once('=') else {
+                continue;
+            };
+            let k = raw_k.to_ascii_lowercase();
+            let v = percent_decode_uri_component(raw_v);
+            if matches!(
+                k.as_str(),
+                "response-content-disposition" | "rscd" | "content-disposition"
+            ) {
+                if let Some(found) = parse_cd_filename_value(&v) {
+                    cd_candidate = Some(found);
+                    break;
+                }
+            } else if matches!(k.as_str(), "filename" | "file") {
+                let clean = v.rsplit(['/', '\\']).next().unwrap_or(&v).trim();
+                if Path::new(clean).extension().is_some() {
+                    param_candidate = Some(clean.to_string());
+                }
+            }
+        }
+        if let Some(name) = cd_candidate.or(param_candidate) {
+            let ext = Path::new(&name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("bin")
+                .to_ascii_lowercase();
+            return (name, ext);
+        }
+    }
+
+    let raw_path_name = url
         .split('?')
         .next()
         .unwrap_or(url)
         .rsplit('/')
         .next()
         .filter(|s| !s.is_empty())
-        .unwrap_or("download.bin")
-        .to_string();
+        .unwrap_or("download.bin");
+
+    let path_name = percent_decode_uri_component(raw_path_name);
 
     let ext = Path::new(&path_name)
         .extension()
@@ -753,5 +845,11 @@ mod tests {
         let (name2, ext2) = infer_name_from_uri("ftp://mirror.example.com/pub/release.tar.gz?v=1");
         assert_eq!(name2, "release.tar.gz");
         assert_eq!(ext2, "gz");
+
+        let (name3, ext3) = infer_name_from_uri(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/123/0d6ea112-4318-4901-b039-69382392d3ab?response-content-disposition=attachment%3B%20filename%3DdanDown.Beta._0.1.6_x64-setup.exe",
+        );
+        assert_eq!(name3, "danDown.Beta._0.1.6_x64-setup.exe");
+        assert_eq!(ext3, "exe");
     }
 }

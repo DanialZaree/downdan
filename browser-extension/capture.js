@@ -166,6 +166,7 @@ let selectedCategory = 'General';
 let selectedChunks = 8;
 let categoryPaths = {};
 let customCategories = [];
+let userEditedFilename = false;
 
 // =========================================================================
 // Live Cache & Chart State (Preserves all data + curve on Pause)
@@ -288,16 +289,76 @@ function formatEta(secs, isFinishingSubSecond = false) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+function parseContentDispositionFilename(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const utfMatch = raw.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+  if (utfMatch?.[1]) {
+    const cleaned = utfMatch[1].trim().replace(/^["']|["']$/g, '');
+    try {
+      const decoded = decodeURIComponent(cleaned).split(/[/\\]/).pop()?.trim() || '';
+      if (decoded) return decoded;
+    } catch {
+      const fallback = cleaned.split(/[/\\]/).pop()?.trim() || '';
+      if (fallback) return fallback;
+    }
+  }
+  const plainMatch = raw.match(/filename\s*=\s*(?:"([^"]+)"|'([^']+)'|([^;]+))/i);
+  const candidate = (plainMatch?.[1] || plainMatch?.[2] || plainMatch?.[3] || '').trim();
+  if (!candidate) return '';
+  try {
+    return decodeURIComponent(candidate).split(/[/\\]/).pop()?.trim() || candidate;
+  } catch {
+    return candidate.split(/[/\\]/).pop()?.trim() || candidate;
+  }
+}
+
+function isOpaqueOrExtensionless(name) {
+  const clean = (name || '').trim();
+  if (!clean) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)) return true;
+  if (/^[0-9a-f]{24,}$/i.test(clean)) return true;
+  return !/\.[a-z0-9]{1,8}$/i.test(clean);
+}
+
+function extractFilenameFromUrl(rawUrl, queryOnly = false) {
+  if (!rawUrl) return '';
+  try {
+    const u = new URL(rawUrl);
+    for (const key of ['response-content-disposition', 'rscd', 'content-disposition']) {
+      const val = u.searchParams.get(key);
+      if (val) {
+        const parsed = parseContentDispositionFilename(val);
+        if (parsed) return parsed;
+      }
+    }
+    for (const key of ['filename', 'file', 'name', 'download']) {
+      const val = u.searchParams.get(key)?.trim() || '';
+      if (val && /\.[a-z0-9]{1,8}$/i.test(val)) {
+        return val.split(/[/\\]/).pop()?.trim() || val;
+      }
+    }
+    if (queryOnly) return '';
+    const last = u.pathname.split('/').pop() || '';
+    try {
+      return decodeURIComponent(last).trim();
+    } catch {
+      return last.trim();
+    }
+  } catch {
+    return '';
+  }
+}
+
 function getExtension(name, url) {
   const clean = (name || '').trim();
   const m1 = clean.match(/\.([a-z0-9]{1,8})$/i);
   if (m1) return m1[1].toLowerCase();
-  try {
-    const m2 = new URL(url || '').pathname.match(/\.([a-z0-9]{1,8})$/i);
-    if (m2) return m2[1].toLowerCase();
-  } catch {
-    // ignore
-  }
+  const fromUrlName = extractFilenameFromUrl(url);
+  const m2 = fromUrlName.match(/\.([a-z0-9]{1,8})$/i);
+  if (m2) return m2[1].toLowerCase();
+  const fromOrigName = extractFilenameFromUrl(captureData?.originalUrl || '');
+  const m3 = fromOrigName.match(/\.([a-z0-9]{1,8})$/i);
+  if (m3) return m3[1].toLowerCase();
   return '';
 }
 
@@ -472,7 +533,11 @@ function probeAndApplyUrl(url) {
           getExtension(fileNameEl.value, url),
         );
       }
-      if (file_name && !fileNameEl.value.trim()) {
+      if (
+        file_name &&
+        !userEditedFilename &&
+        (!fileNameEl.value.trim() || isOpaqueOrExtensionless(fileNameEl.value))
+      ) {
         fileNameEl.value = file_name;
         updatePreview(true);
       }
@@ -514,9 +579,7 @@ function saveCompletionOptions() {
 async function loadCapture() {
   await loadSavedPrefs();
   if (!captureId) {
-    showP1Error('Missing download capture data.');
-    btnStart.disabled = true;
-    renderSizeReadout(0, false);
+    window.close();
     return;
   }
 
@@ -524,16 +587,26 @@ async function loadCapture() {
   const stored = await chrome.storage.session.get(key);
   captureData = stored[key];
   if (!captureData) {
-    showP1Error('Download session expired.');
-    btnStart.disabled = true;
-    renderSizeReadout(0, false);
+    window.close();
     return;
   }
 
-  const initialName = captureData.filename || captureData.title || '';
+  const candidates = [
+    captureData.filename,
+    extractFilenameFromUrl(captureData.url, true),
+    extractFilenameFromUrl(captureData.originalUrl, true),
+    extractFilenameFromUrl(captureData.url, false),
+    extractFilenameFromUrl(captureData.originalUrl, false),
+  ];
+  const initialName =
+    candidates.find((c) => c && !isOpaqueOrExtensionless(c)) ||
+    captureData.filename ||
+    captureData.title ||
+    extractFilenameFromUrl(captureData.url, false) ||
+    '';
   fileNameEl.value = initialName;
   urlInputEl.value = captureData.url || '';
-  urlInputEl.title = captureData.url || '';
+  urlInputEl.title = captureData.originalUrl || captureData.url || '';
 
   const ext = getExtension(initialName, captureData.url);
   const initialMime = resolveMimeDisplay(captureData.kind, ext);
@@ -1069,14 +1142,23 @@ async function startDownloadFlow(startPaused, retriedAfterWake = false) {
 // Event Listeners
 // =========================================================================
 
-fileNameEl.addEventListener('input', () => updatePreview(false));
+fileNameEl.addEventListener('input', () => {
+  userEditedFilename = true;
+  updatePreview(false);
+});
 
 urlInputEl.addEventListener('change', () => {
   const edited = urlInputEl.value.trim();
   if (!edited || !captureData) return;
   captureData.url = edited;
   urlInputEl.title = edited;
-  updatePreview(false);
+  if (!userEditedFilename) {
+    const nextName = extractFilenameFromUrl(edited, true) || extractFilenameFromUrl(edited, false);
+    if (nextName && !isOpaqueOrExtensionless(nextName)) {
+      fileNameEl.value = nextName;
+    }
+  }
+  updatePreview(!userEditedFilename);
   probeAndApplyUrl(edited);
 });
 

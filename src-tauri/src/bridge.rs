@@ -256,11 +256,16 @@ async fn handle_connection(mut stream: TcpStream) {
         }
         ("POST", "/show") => {
             use tauri::Manager;
-            if let Some(win) = Registry::get_state().app_handle.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-            }
+            let handle = Registry::get_state().app_handle.clone();
+            let main_handle = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                if let Some(win) = main_handle.get_webview_window("main") {
+                    let _ = win.set_skip_taskbar(false);
+                    let _ = win.show();
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
+            });
             let _ = write_json(&mut stream, 200, true, "danDown window shown", None).await;
         }
         ("POST", "/pick-folder") => {
@@ -471,16 +476,20 @@ async fn handle_probe(stream: &mut TcpStream, url: &str) {
     let file_name = headers
         .get("content-disposition")
         .and_then(|v| v.to_str().ok())
-        .and_then(|cd| {
-            cd.split(';')
-                .find_map(|part| {
-                    let trimmed = part.trim();
-                    trimmed
-                        .strip_prefix("filename=")
-                        .map(|v| v.trim_matches('"').to_string())
+        .and_then(parse_cd_filename)
+        .or_else(|| {
+            let (_, q) = parse_query(url);
+            q.get("response-content-disposition")
+                .or_else(|| q.get("rscd"))
+                .or_else(|| q.get("content-disposition"))
+                .and_then(|raw| parse_cd_filename(raw))
+                .or_else(|| {
+                    q.get("filename")
+                        .or_else(|| q.get("file"))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
                 })
-        })
-        .filter(|s| !s.is_empty());
+        });
 
     let _ = write_raw_json(
         stream,
@@ -494,6 +503,38 @@ async fn handle_probe(stream: &mut TcpStream, url: &str) {
         },
     )
     .await;
+}
+
+fn parse_cd_filename(cd: &str) -> Option<String> {
+    let mut plain: Option<String> = None;
+    for part in cd.split(';') {
+        let trimmed = part.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("filename*=") {
+            if let Some((_, val)) = trimmed.split_once('=') {
+                let raw = val.trim().trim_matches('"').trim_matches('\'');
+                let encoded = raw
+                    .strip_prefix("UTF-8''")
+                    .or_else(|| raw.strip_prefix("utf-8''"))
+                    .unwrap_or(raw);
+                let decoded = percent_decode(encoded);
+                let clean = decoded.rsplit(['/', '\\']).next().unwrap_or(&decoded).trim();
+                if !clean.is_empty() {
+                    return Some(clean.to_string());
+                }
+            }
+        } else if lower.starts_with("filename=") {
+            if let Some((_, val)) = trimmed.split_once('=') {
+                let raw = val.trim().trim_matches('"').trim_matches('\'');
+                let decoded = percent_decode(raw);
+                let clean = decoded.rsplit(['/', '\\']).next().unwrap_or(&decoded).trim();
+                if !clean.is_empty() {
+                    plain = Some(clean.to_string());
+                }
+            }
+        }
+    }
+    plain
 }
 
 async fn handle_status(stream: &mut TcpStream, download_id: i64) {

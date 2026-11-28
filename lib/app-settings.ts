@@ -11,6 +11,7 @@ export interface AppSettings {
   timeoutSecs: number;
   defaultDownloadDir: string;
   clipboardMonitor: boolean;
+  autoCheckUpdates: boolean;
 }
 
 export const PRESET_CONFIGS: Record<
@@ -50,6 +51,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   ...PRESET_CONFIGS.default,
   defaultDownloadDir: '',
   clipboardMonitor: true,
+  autoCheckUpdates: true,
 };
 
 const STORAGE_KEY = 'danDown_app_settings_v1';
@@ -122,13 +124,17 @@ export function looksLikeDownloadableUrl(text: string): boolean {
 }
 
 export function extractUrlsFromText(text: string): string[] {
-  const matches = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  const matches = text.match(/(?:https?|s?ftp):\/\/[^\s"'<>]+|magnet:\?[^\s"'<>]+/gi) ?? [];
   const unique = new Set<string>();
   for (const raw of matches) {
+    if (/^magnet:\?/i.test(raw)) {
+      unique.add(raw.trim());
+      continue;
+    }
     const cleaned = raw.replace(/[),.;]+$/, '');
     try {
       const parsed = new URL(cleaned);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      if (['http:', 'https:', 'ftp:', 'sftp:'].includes(parsed.protocol)) {
         unique.add(parsed.toString());
       }
     } catch {

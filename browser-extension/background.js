@@ -1,6 +1,7 @@
 const BRIDGE_BASE = 'http://127.0.0.1:17890';
 const MIN_CAPTURE_BYTES = 1024 * 1024; // 1 MiB threshold for auto-intercept
 const MIN_DIRECT_MEDIA_BYTES = 512 * 1024; // Ignore tiny segment chunks (< 512 KiB)
+const POPUP_DEDUPE_MS = 4000;
 
 const PLAYLIST_URL_RE = /\.(m3u8|mpd)(\?|#|$)/i;
 const PLAYLIST_MIME_RE = /(mpegurl|dash\+xml)/i;
@@ -15,6 +16,10 @@ const tabMedia = new Map();
 const browserBypassUrls = new Set();
 // Bounded set of download IDs already handled to avoid duplicate processing
 const handledDownloadIds = new Set();
+// Short-lived per-URL popup dedupe so browser redirects/session restores don't double-open popups
+const recentPopupUrls = new Map();
+// Grace window on browser startup so restored tabs/downloads don't trigger popups
+let browserStartupGraceUntil = 0;
 
 function recordHandledDownloadId(id) {
   handledDownloadIds.add(id);
@@ -55,13 +60,22 @@ async function waitForBridge(timeoutMs = 4500) {
   return false;
 }
 
-async function cleanupStaleWakeTabs() {
+async function cleanupStaleWakeTabs(closeExtensionPopups = false) {
   try {
+    const capturePrefix = chrome.runtime.getURL('capture.html');
+    const batchPrefix = chrome.runtime.getURL('batch.html');
     const tabs = await chrome.tabs.query({});
     const staleIds = tabs
       .filter((tab) => {
         const url = tab.url || tab.pendingUrl || '';
-        return url.startsWith('dandown://');
+        if (url.startsWith('dandown://')) return true;
+        if (
+          closeExtensionPopups &&
+          (url.startsWith(capturePrefix) || url.startsWith(batchPrefix))
+        ) {
+          return true;
+        }
+        return false;
       })
       .map((tab) => tab.id)
       .filter((id) => typeof id === 'number');
@@ -71,6 +85,26 @@ async function cleanupStaleWakeTabs() {
   } catch {
     // ignore tab query/removal errors
   }
+}
+
+function ensureContextMenus() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'dandown-download-link',
+      title: 'Download with danDown',
+      contexts: ['link', 'video', 'audio'],
+    });
+    chrome.contextMenus.create({
+      id: 'dandown-download-selection',
+      title: 'Download selected links with danDown',
+      contexts: ['selection'],
+    });
+    chrome.contextMenus.create({
+      id: 'dandown-download-all',
+      title: 'Download all links with danDown',
+      contexts: ['page'],
+    });
+  });
 }
 
 async function getCookieHeader(url) {
@@ -167,11 +201,134 @@ async function controlDownload(downloadId, action) {
   return data || { ok: true };
 }
 
-async function openCapturePopup({ url, referrer, title, filename, totalBytes, kind }) {
-  const captureId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+function parseContentDispositionFilename(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const utfMatch = raw.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+  if (utfMatch?.[1]) {
+    const cleaned = utfMatch[1].trim().replace(/^["']|["']$/g, '');
+    try {
+      const decoded = decodeURIComponent(cleaned).split(/[/\\]/).pop()?.trim() || '';
+      if (decoded) return decoded;
+    } catch {
+      const fallback = cleaned.split(/[/\\]/).pop()?.trim() || '';
+      if (fallback) return fallback;
+    }
+  }
+  const plainMatch = raw.match(/filename\s*=\s*(?:"([^"]+)"|'([^']+)'|([^;]+))/i);
+  const candidate = (plainMatch?.[1] || plainMatch?.[2] || plainMatch?.[3] || '').trim();
+  if (!candidate) return '';
+  try {
+    return decodeURIComponent(candidate).split(/[/\\]/).pop()?.trim() || candidate;
+  } catch {
+    return candidate.split(/[/\\]/).pop()?.trim() || candidate;
+  }
+}
+
+function isOpaqueOrExtensionless(name) {
+  const clean = (name || '').trim();
+  if (!clean) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)) return true;
+  if (/^[0-9a-f]{24,}$/i.test(clean)) return true;
+  return !/\.[a-z0-9]{1,8}$/i.test(clean);
+}
+
+function extractFilenameFromUrl(rawUrl, queryOnly = false) {
+  if (!rawUrl) return '';
+  try {
+    const u = new URL(rawUrl);
+    for (const key of ['response-content-disposition', 'rscd', 'content-disposition']) {
+      const val = u.searchParams.get(key);
+      if (val) {
+        const parsed = parseContentDispositionFilename(val);
+        if (parsed) return parsed;
+      }
+    }
+    for (const key of ['filename', 'file', 'name', 'download']) {
+      const val = u.searchParams.get(key)?.trim() || '';
+      if (val && /\.[a-z0-9]{1,8}$/i.test(val)) {
+        return val.split(/[/\\]/).pop()?.trim() || val;
+      }
+    }
+    if (queryOnly) return '';
+    const last = u.pathname.split('/').pop() || '';
+    try {
+      return decodeURIComponent(last).trim();
+    } catch {
+      return last.trim();
+    }
+  } catch {
+    return '';
+  }
+}
+
+function inferSmartFilename({ itemFilename, finalUrl, originalUrl }) {
+  const itemBase = (itemFilename || '').split(/[/\\]/).pop()?.trim() || '';
+  if (itemBase && !isOpaqueOrExtensionless(itemBase)) return itemBase;
+
+  const queryFinal = extractFilenameFromUrl(finalUrl, true);
+  if (queryFinal && !isOpaqueOrExtensionless(queryFinal)) return queryFinal;
+
+  const queryOrig = extractFilenameFromUrl(originalUrl, true);
+  if (queryOrig && !isOpaqueOrExtensionless(queryOrig)) return queryOrig;
+
+  const finalBase = extractFilenameFromUrl(finalUrl, false);
+  const origBase = extractFilenameFromUrl(originalUrl, false);
+  if (isOpaqueOrExtensionless(finalBase) && origBase && !isOpaqueOrExtensionless(origBase)) {
+    return origBase;
+  }
+  return itemBase || queryFinal || queryOrig || finalBase || origBase || '';
+}
+
+function classifyExtCategory(ext, url) {
+  if (/^magnet:\?/i.test(url)) return 'Archive';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso', 'torrent'].includes(ext)) {
+    return 'Archive';
+  }
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'wmv', 'm3u8', 'mpd'].includes(ext)) {
+    return 'Video';
+  }
+  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus'].includes(ext)) {
+    return 'Audio';
+  }
+  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'apk'].includes(ext)) {
+    return 'Programs';
+  }
+  if (
+    ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'epub', 'rtf'].includes(ext)
+  ) {
+    return 'Documents';
+  }
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(ext)) {
+    return 'Images';
+  }
+  return 'Other';
+}
+
+function pruneRecentPopupUrls(now) {
+  for (const [key, ts] of recentPopupUrls.entries()) {
+    if (now - ts > POPUP_DEDUPE_MS) recentPopupUrls.delete(key);
+  }
+}
+
+async function openCapturePopup({ url, originalUrl, referrer, title, filename, totalBytes, kind }) {
+  const now = Date.now();
+  pruneRecentPopupUrls(now);
+  const primaryKey = url || '';
+  const origKey = originalUrl || primaryKey;
+  if (
+    (primaryKey && now - (recentPopupUrls.get(primaryKey) || 0) < POPUP_DEDUPE_MS) ||
+    (origKey && now - (recentPopupUrls.get(origKey) || 0) < POPUP_DEDUPE_MS)
+  ) {
+    return;
+  }
+  if (primaryKey) recentPopupUrls.set(primaryKey, now);
+  if (origKey) recentPopupUrls.set(origKey, now);
+
+  const captureId = `${now}_${Math.random().toString(36).slice(2, 8)}`;
   await chrome.storage.session.set({
     [`capture_${captureId}`]: {
       url,
+      originalUrl: originalUrl || url,
       referrer: referrer || '',
       title: title || '',
       filename: filename || '',
@@ -202,6 +359,195 @@ async function openCapturePopup({ url, referrer, title, filename, totalBytes, ki
     ...(left !== undefined ? { left, top } : {}),
     focused: true,
   });
+}
+
+async function openBatchPopup({ items, referrer, pageTitle, mode }) {
+  const batchId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  await chrome.storage.session.set({
+    [`batch_${batchId}`]: {
+      items,
+      referrer: referrer || '',
+      pageTitle: pageTitle || '',
+      mode: mode || 'all',
+    },
+  });
+
+  const width = 600;
+  const height = 470;
+  let left;
+  let top;
+  try {
+    const win = await chrome.windows.getLastFocused();
+    if (win && typeof win.left === 'number' && typeof win.width === 'number') {
+      left = Math.max(0, Math.round(win.left + (win.width - width) / 2));
+      top = Math.max(0, Math.round(win.top + (win.height - height) / 2));
+    }
+  } catch {
+    // fallback
+  }
+
+  await chrome.windows.create({
+    url: chrome.runtime.getURL(`batch.html?id=${encodeURIComponent(batchId)}`),
+    type: 'popup',
+    width,
+    height,
+    ...(left !== undefined ? { left, top } : {}),
+    focused: true,
+  });
+}
+
+async function extractTabLinks(tabId, mode, fallbackText, pageUrl) {
+  let rawEntries = [];
+
+  if (typeof tabId === 'number' && tabId >= 0) {
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        args: [mode],
+        func: (targetMode) => {
+          const URL_TEXT_RE = /(?:https?|s?ftp):\/\/[^\s"'<>]+|magnet:\?[^\s"'<>]+/gi;
+          const SIZE_HINT_RE = /\b\d+(?:\.\d+)?\s*(?:B|KB|MB|GB|TB|KiB|MiB|GiB)\b/i;
+          const entries = [];
+          const collectFromNode = (el) => {
+            const rawUrl = el.tagName === 'A' ? el.href : el.currentSrc || el.src;
+            if (!rawUrl) return;
+            const row = el.closest?.('li, tr, [role="row"], .Box-row');
+            const sizeMatch = row?.textContent?.match(SIZE_HINT_RE);
+            const text = (el.textContent || el.getAttribute('title') || '').trim();
+            entries.push({ url: rawUrl, label: text, sizeHint: sizeMatch ? sizeMatch[0] : '' });
+          };
+
+          if (targetMode === 'selection') {
+            const sel = window.getSelection();
+            if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+              document
+                .querySelectorAll('a[href], video[src], audio[src], source[src]')
+                .forEach((el) => {
+                  try {
+                    if (sel.containsNode(el, true)) collectFromNode(el);
+                  } catch {
+                    // ignore cross-boundary node errors
+                  }
+                });
+              const plain = sel.toString() || '';
+              const matches = plain.match(URL_TEXT_RE) || [];
+              matches.forEach((m) => entries.push({ url: m, label: '', sizeHint: '' }));
+            }
+          } else {
+            document
+              .querySelectorAll('a[href], video[src], audio[src], source[src]')
+              .forEach(collectFromNode);
+          }
+          return entries;
+        },
+      });
+      if (Array.isArray(results?.[0]?.result)) {
+        rawEntries = results[0].result;
+      }
+    } catch {
+      // Restricted page (chrome:// etc.) — fall back to selection text below
+    }
+  }
+
+  if (fallbackText) {
+    const matches =
+      fallbackText.match(/(?:https?|s?ftp):\/\/[^\s"'<>]+|magnet:\?[^\s"'<>]+/gi) || [];
+    for (const m of matches) {
+      rawEntries.push({ url: m, label: '' });
+    }
+  }
+
+  if (mode === 'all' && typeof tabId === 'number') {
+    const detected = tabMedia.get(tabId) || [];
+    for (const media of detected) {
+      rawEntries.unshift({ url: media.url, label: media.title || media.type });
+    }
+  }
+
+  let pageBase = '';
+  try {
+    if (pageUrl) {
+      const pu = new URL(pageUrl);
+      pu.hash = '';
+      pageBase = pu.toString();
+    }
+  } catch {
+    // ignore
+  }
+
+  const seen = new Set();
+  const normalized = [];
+
+  for (const entry of rawEntries) {
+    let raw = (entry?.url || '').trim();
+    if (!raw) continue;
+
+    const isMagnet = /^magnet:\?/i.test(raw);
+    if (!isMagnet) {
+      raw = raw.replace(/[),.;]+$/, '');
+    }
+
+    let parsedUrl;
+    if (!isMagnet) {
+      try {
+        parsedUrl = new URL(raw);
+      } catch {
+        continue;
+      }
+      if (!['http:', 'https:', 'ftp:', 'sftp:'].includes(parsedUrl.protocol)) continue;
+      if (parsedUrl.hash && pageBase) {
+        const noHash = new URL(parsedUrl.toString());
+        noHash.hash = '';
+        if (noHash.toString() === pageBase) continue;
+      }
+      raw = parsedUrl.toString();
+    }
+
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+
+    const filename = isMagnet
+      ? (() => {
+          const dn = raw.match(/(?:^|[?&])dn=([^&]+)/i)?.[1];
+          if (dn) {
+            try {
+              return decodeURIComponent(dn.replace(/\+/g, ' '));
+            } catch {
+              return dn;
+            }
+          }
+          return 'magnet-download';
+        })()
+      : extractFilenameFromUrl(raw, false);
+
+    const extCompound = (filename || '').match(/\.(tar\.(?:gz|bz2|xz)|app\.tar\.gz)$/i);
+    const extSingle = (filename || '').match(/\.([a-z0-9]{1,10})$/i);
+    const ext = isMagnet
+      ? 'torrent'
+      : extCompound
+        ? extCompound[1].toLowerCase()
+        : extSingle
+          ? extSingle[1].toLowerCase()
+          : '';
+    const cleanLabel = (entry?.label || '').replace(/\s+/g, ' ').trim();
+    const displayName =
+      filename && !isOpaqueOrExtensionless(filename)
+        ? filename
+        : cleanLabel && cleanLabel.length <= 120
+          ? cleanLabel
+          : filename || raw;
+
+    normalized.push({
+      url: raw,
+      label: cleanLabel,
+      filename: displayName,
+      ext,
+      category: classifyExtCategory(ext.split('.').pop() || ext, raw),
+      sizeHint: entry?.sizeHint || '',
+    });
+  }
+
+  return normalized;
 }
 
 function updateBadge(tabId) {
@@ -241,29 +587,31 @@ function recordMedia(tabId, url, type, referrer) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const existing = await chrome.storage.local.get(['autoIntercept', 'showPopup', 'floatingButton']);
+  const existing = await chrome.storage.local.get([
+    'autoIntercept',
+    'showPopup',
+    'floatingButton',
+    'selectionPill',
+  ]);
   const defaultsToSet = {};
   if (existing.autoIntercept === undefined) defaultsToSet.autoIntercept = true;
   if (existing.showPopup === undefined) defaultsToSet.showPopup = true;
   if (existing.floatingButton === undefined) defaultsToSet.floatingButton = true;
+  if (existing.selectionPill === undefined) defaultsToSet.selectionPill = true;
   if (Object.keys(defaultsToSet).length > 0) {
     await chrome.storage.local.set(defaultsToSet);
   }
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: 'dandown-download-link',
-      title: 'Download with danDown',
-      contexts: ['link', 'video', 'audio'],
-    });
-  });
-  cleanupStaleWakeTabs();
+  ensureContextMenus();
+  cleanupStaleWakeTabs(false);
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  cleanupStaleWakeTabs();
+  browserStartupGraceUntil = Date.now() + 8000;
+  cleanupStaleWakeTabs(true);
+  ensureContextMenus();
 });
 
-cleanupStaleWakeTabs();
+cleanupStaleWakeTabs(false);
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabMedia.delete(tabId);
@@ -313,6 +661,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'OPEN_CAPTURE_POPUP') {
     openCapturePopup({
       url: msg.url,
+      originalUrl: msg.originalUrl || msg.url,
       referrer: msg.referrer,
       title: msg.title,
       filename: msg.filename,
@@ -321,6 +670,106 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     })
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg?.type === 'OPEN_BATCH_WITH_ITEMS') {
+    const items = Array.isArray(msg.items) ? msg.items : [];
+    if (items.length === 0) {
+      sendResponse({ ok: false, error: 'No links provided.' });
+      return true;
+    }
+    openBatchPopup({
+      items,
+      referrer: msg.referrer || '',
+      pageTitle: msg.pageTitle || '',
+      mode: msg.mode || 'selection',
+    })
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg?.type === 'QUICK_QUEUE_SELECTION') {
+    (async () => {
+      const list = Array.isArray(msg.items) ? msg.items : [];
+      if (list.length === 0) return { ok: false, error: 'No links provided.' };
+      if (!(await isBridgeAlive(700))) {
+        await openBatchPopup({
+          items: list,
+          referrer: msg.referrer || '',
+          pageTitle: '',
+          mode: 'selection',
+        });
+        return { ok: false, offline: true };
+      }
+
+      let added = 0;
+      for (const it of list) {
+        try {
+          await sendToDanDown({
+            url: it.url,
+            referrer: msg.referrer || '',
+            title: it.ext ? it.filename : undefined,
+          });
+          added += 1;
+        } catch {
+          // continue queueing remaining items
+        }
+      }
+      return { ok: added > 0, added };
+    })()
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg?.type === 'OPEN_BATCH_FROM_TAB') {
+    (async () => {
+      const items = await extractTabLinks(msg.tabId, msg.mode || 'all', '', msg.pageUrl);
+      if (items.length === 0) {
+        return { ok: false, error: 'No downloadable links found on this tab.' };
+      }
+      await openBatchPopup({
+        items,
+        referrer: msg.pageUrl || '',
+        pageTitle: msg.pageTitle || '',
+        mode: msg.mode || 'all',
+      });
+      return { ok: true, count: items.length };
+    })()
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg?.type === 'CONFIRM_BATCH_DOWNLOAD') {
+    (async () => {
+      const list = Array.isArray(msg.items) ? msg.items : [];
+      let added = 0;
+      const failed = [];
+      for (const item of list) {
+        try {
+          await sendToDanDown({
+            url: item.url,
+            referrer: msg.referrer,
+            title: item.title || undefined,
+            filePath: msg.filePath || undefined,
+            chunkCount: msg.chunkCount || 8,
+            startPaused: Boolean(msg.startPaused),
+          });
+          added += 1;
+        } catch (err) {
+          failed.push(`${item.url}: ${err?.message || String(err)}`);
+        }
+      }
+      if (msg.batchId) {
+        await chrome.storage.session.remove(`batch_${msg.batchId}`).catch(() => {});
+      }
+      return { ok: added > 0, added, failed };
+    })()
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
     return true;
   }
 
@@ -401,29 +850,69 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== 'dandown-download-link') return;
-  const targetUrl = info.linkUrl || info.srcUrl;
-  if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
+  if (info.menuItemId === 'dandown-download-link') {
+    const targetUrl = info.linkUrl || info.srcUrl;
+    if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
 
-  const { showPopup } = await getSettings();
-  const alive = showPopup ? true : await isBridgeAlive();
-  if (showPopup || !alive) {
-    await openCapturePopup({
-      url: targetUrl,
-      referrer: tab?.url || info.pageUrl,
-      title: tab?.title,
-      kind: 'Link',
+    const inferredName = inferSmartFilename({ finalUrl: targetUrl, originalUrl: targetUrl });
+    const { showPopup } = await getSettings();
+    const alive = showPopup ? true : await isBridgeAlive();
+    if (showPopup || !alive) {
+      await openCapturePopup({
+        url: targetUrl,
+        originalUrl: targetUrl,
+        referrer: tab?.url || info.pageUrl,
+        title: tab?.title,
+        filename: inferredName,
+        kind: 'Link',
+      });
+    } else {
+      await sendToDanDown({
+        url: targetUrl,
+        referrer: tab?.url || info.pageUrl,
+        title: inferredName || tab?.title,
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  if (
+    info.menuItemId === 'dandown-download-selection' ||
+    info.menuItemId === 'dandown-download-all'
+  ) {
+    const mode = info.menuItemId === 'dandown-download-selection' ? 'selection' : 'all';
+    const items = await extractTabLinks(
+      tab?.id,
+      mode,
+      info.selectionText || '',
+      tab?.url || info.pageUrl || '',
+    );
+    if (items.length === 0) return;
+
+    if (mode === 'selection' && items.length === 1) {
+      const single = items[0];
+      await openCapturePopup({
+        url: single.url,
+        originalUrl: single.url,
+        referrer: tab?.url || info.pageUrl || '',
+        title: single.filename,
+        filename: single.ext ? single.filename : '',
+        kind: 'Link',
+      });
+      return;
+    }
+
+    await openBatchPopup({
+      items,
+      referrer: tab?.url || info.pageUrl || '',
+      pageTitle: tab?.title || '',
+      mode,
     });
-  } else {
-    await sendToDanDown({
-      url: targetUrl,
-      referrer: tab?.url || info.pageUrl,
-      title: tab?.title,
-    }).catch(() => {});
   }
 });
 
 chrome.downloads.onCreated.addListener(async (item) => {
+  if (Date.now() < browserStartupGraceUntil) return;
   if (!item || (item.state && item.state !== 'in_progress')) return;
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
   if (item.startTime) {
@@ -454,13 +943,16 @@ chrome.downloads.onCreated.addListener(async (item) => {
     chrome.downloads.erase({ id: item.id });
   });
 
-  const inferredName =
-    (item.filename || '').split(/[/\\]/).pop() ||
-    decodeURIComponent(targetUrl.split('/').pop()?.split('?')[0] || '');
+  const inferredName = inferSmartFilename({
+    itemFilename: item.filename,
+    finalUrl: item.finalUrl,
+    originalUrl: item.url,
+  });
 
   if (showPopup) {
     await openCapturePopup({
       url: targetUrl,
+      originalUrl: item.url || targetUrl,
       referrer: item.referrer,
       filename: inferredName,
       totalBytes: item.totalBytes,

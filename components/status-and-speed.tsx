@@ -2,7 +2,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { clsx } from 'clsx';
-import { Activity } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SpeedChart, type SpeedPoint } from './speed-chart';
@@ -13,7 +13,8 @@ interface SpeedAndRemaining {
   remaining_time: number;
 }
 
-const MAX_POINTS = 90;
+const MAX_POINTS = 120; // 60 seconds @ 500ms
+const SAMPLE_INTERVAL_MS = 500;
 
 function fmtThroughputKB(kb: number) {
   const mb = kb / 1000;
@@ -49,49 +50,83 @@ function StatusAndSpeed({
   const [downloadedBytes, setDownloadedBytes] = useState(initialDownloadedBytes);
   const [wroteBytes, setWroteBytes] = useState(initialDownloadedBytes);
   const [sr, setSr] = useState<SpeedAndRemaining>({ speed: 0, remaining_time: 0 });
-  const [lastSpeedKB, setLastSpeedKB] = useState(0);
+  const [diskSpeedKB, setDiskSpeedKB] = useState(0);
+  const [lastNetKB, setLastNetKB] = useState(0);
+  const [lastDiskKB, setLastDiskKB] = useState(0);
+  const [peakNetKB, setPeakNetKB] = useState(0);
+
   const [series, setSeries] = useState<SpeedPoint[]>([]);
-  const [showChart, setShowChart] = useState(false);
+  const [totalSamples, setTotalSamples] = useState(0);
+  const [showChart, setShowChart] = useState(true);
+
   const tRef = useRef(0);
+  const latestNetRef = useRef(0);
+  const latestDiskRef = useRef(0);
+
+  const isWriting = status === Status.Writing;
+  const isDownloading = status === Status.Downloading || status === Status.Trying;
+  const isPaused = status === Status.Paused;
+  const isFailed = status === Status.Failed;
+  const isStreamingTelemetry = isDownloading || isWriting;
 
   useEffect(() => {
     const un1 = listen<number>(`downloaded_bytes_${id}`, (ev) => {
       setDownloadedBytes(ev.payload);
     });
 
-    const un2 = listen<SpeedAndRemaining>(`speed_and_remaining_${id}`, (ev) => {
-      const net = Math.max(0, ev.payload.speed ?? 0);
-      setSr({ speed: net, remaining_time: ev.payload.remaining_time ?? 0 });
-      if (net > 0) setLastSpeedKB(net);
-
-      tRef.current += 1;
-      setSeries((old) => {
-        const next = [...old, { t: tRef.current, net }];
-        if (next.length > MAX_POINTS) next.shift();
-        return next;
-      });
+    const un2 = listen<number>(`wrote_bytes_${id}`, (ev) => {
+      setWroteBytes(ev.payload);
     });
 
-    const un3 = listen<number>(`wrote_bytes_${id}`, (ev) => {
-      setWroteBytes(ev.payload);
+    const un3 = listen<SpeedAndRemaining>(`speed_and_remaining_${id}`, (ev) => {
+      const net = Math.max(0, ev.payload.speed ?? 0);
+      latestNetRef.current = net;
+      setSr({ speed: net, remaining_time: ev.payload.remaining_time ?? 0 });
+      if (net > 0) setLastNetKB(net);
+      setPeakNetKB((prev) => Math.max(prev, net));
+    });
+
+    const un4 = listen<number>(`disk_speed_${id}`, (ev) => {
+      const disk = Math.max(0, ev.payload ?? 0);
+      latestDiskRef.current = disk;
+      setDiskSpeedKB(disk);
+      if (disk > 0) setLastDiskKB(disk);
     });
 
     return () => {
       un1.then((f) => f());
       un2.then((f) => f());
       un3.then((f) => f());
+      un4.then((f) => f());
     };
   }, [id]);
+
+  useEffect(() => {
+    if (!isStreamingTelemetry) return undefined;
+
+    const pushSample = () => {
+      tRef.current += 1;
+      const sample: SpeedPoint = {
+        t: tRef.current,
+        net: latestNetRef.current,
+        disk: latestDiskRef.current,
+      };
+      setTotalSamples((n) => n + 1);
+      setSeries((old) => {
+        const next = [...old, sample];
+        if (next.length > MAX_POINTS) next.shift();
+        return next;
+      });
+    };
+
+    const timer = setInterval(pushSample, SAMPLE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [isStreamingTelemetry]);
 
   useEffect(() => {
     setDownloadedBytes(initialDownloadedBytes);
     setWroteBytes(initialDownloadedBytes);
   }, [initialDownloadedBytes]);
-
-  const isWriting = status === Status.Writing;
-  const isDownloading = status === Status.Downloading || status === Status.Trying;
-  const isPaused = status === Status.Paused;
-  const isFailed = status === Status.Failed;
 
   const progress = useMemo(() => {
     if (totalBytes <= 0) {
@@ -116,7 +151,9 @@ function StatusAndSpeed({
           : '#52525b';
 
   const etaLabel = fmtRemaining(sr.remaining_time);
-  const displaySpeed = isDownloading ? sr.speed : lastSpeedKB;
+  const displayNetKB = isPaused ? lastNetKB : sr.speed;
+  const displayDiskKB = isPaused ? lastDiskKB : diskSpeedKB;
+  const hasChartData = isStreamingTelemetry || (isPaused && series.length > 0);
 
   return (
     <div className="space-y-2">
@@ -149,39 +186,93 @@ function StatusAndSpeed({
           )}
         </span>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {isDownloading && (
             <>
-              <span className="font-medium text-emerald-400">{fmtThroughputKB(sr.speed)}</span>
-              {sr.speed > 0 && etaLabel !== '--' && (
-                <span className="text-muted-foreground">· {etaLabel} left</span>
+              {!showChart && (
+                <span className="font-medium text-blue-400">{fmtThroughputKB(sr.speed)}</span>
               )}
-              <button
-                type="button"
-                onClick={() => setShowChart((prev) => !prev)}
-                className={clsx(
-                  'hover:text-foreground inline-flex h-5 w-5 items-center justify-center rounded transition-colors',
-                  showChart ? 'text-foreground bg-white/[0.08]' : 'text-muted-foreground',
-                )}
-                title={showChart ? 'Hide speed chart' : 'Show speed chart'}
-                aria-label={showChart ? 'Hide speed chart' : 'Show speed chart'}
-              >
-                <Activity className="h-3.5 w-3.5" />
-              </button>
+              <span className="text-muted-foreground">
+                {sr.speed > 0 && etaLabel !== '--' ? `${etaLabel} left` : 'Transferring'}
+              </span>
             </>
           )}
-          {isPaused && (
-            <span className="text-[#93a8cc]">
-              Paused{displaySpeed > 0 ? ` · ${fmtThroughputKB(displaySpeed)}` : ''}
-            </span>
-          )}
+          {isPaused && <span className="text-[#93a8cc]">Paused</span>}
           {isWriting && <span className="text-purple-400">Finalizing file…</span>}
           {status === Status.Queued && <span className="text-muted-foreground">Queued</span>}
           {isFailed && <span className="text-red-400">Failed</span>}
+
+          {hasChartData && (
+            <button
+              type="button"
+              onClick={() => setShowChart((prev) => !prev)}
+              className="text-muted-foreground hover:text-foreground inline-flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-white/[0.06]"
+              title={showChart ? 'Hide telemetry chart' : 'Show telemetry chart'}
+              aria-label="Toggle telemetry chart"
+              aria-expanded={showChart}
+            >
+              {showChart ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
         </div>
       </div>
 
-      {isDownloading && showChart && <SpeedChart data={series} />}
+      {showChart && hasChartData && (
+        <div className="mt-2.5 space-y-1.5 border-t border-white/[0.06] pt-2.5">
+          <div className="flex items-center justify-between gap-3 text-[11.5px] tabular-nums">
+            <div className="flex items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: isPaused ? '#5f7396' : '#3b82f6' }}
+                />
+                <span className="text-muted-foreground">Internet</span>
+                <span
+                  className={
+                    isPaused ? 'text-muted-foreground font-medium' : 'text-foreground font-medium'
+                  }
+                >
+                  {fmtThroughputKB(displayNetKB)}
+                </span>
+              </span>
+
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-[2px] w-3 rounded-full"
+                  style={{
+                    backgroundImage: isPaused
+                      ? 'repeating-linear-gradient(90deg, #64748b 0 3px, transparent 3px 5px)'
+                      : 'repeating-linear-gradient(90deg, #22c55e 0 3px, transparent 3px 5px)',
+                  }}
+                />
+                <span className="text-muted-foreground">Disk I/O</span>
+                <span
+                  className={
+                    isPaused ? 'text-muted-foreground font-medium' : 'text-foreground font-medium'
+                  }
+                >
+                  {fmtThroughputKB(displayDiskKB)}
+                </span>
+              </span>
+            </div>
+
+            {peakNetKB > 0 && (
+              <span className="text-muted-foreground text-[11px]">
+                Peak{' '}
+                <strong className="text-foreground/85 font-medium">
+                  {fmtThroughputKB(peakNetKB)}
+                </strong>
+              </span>
+            )}
+          </div>
+
+          <SpeedChart data={series} totalSamples={totalSamples} isPaused={isPaused} />
+        </div>
+      )}
     </div>
   );
 }
