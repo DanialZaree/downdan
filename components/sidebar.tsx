@@ -279,19 +279,6 @@ export default function AppSidebar() {
                   </SidebarMenuItem>
                 );
               })}
-
-              {queues.length === 0 && !creatingQueue && (
-                <SidebarMenuItem>
-                  <button
-                    type="button"
-                    onClick={() => setCreatingQueue(true)}
-                    className="text-muted-foreground hover:text-foreground flex h-[30px] w-full items-center gap-2 rounded-lg px-2.5 text-xs transition-colors hover:bg-white/[0.04]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>New queue</span>
-                  </button>
-                </SidebarMenuItem>
-              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "danDown Download Manager Integration",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "IDM-style download confirmation popup, automatic download interception, selected/all link batch downloader, and floating video/audio stream downloader for danDown.",
   "icons": {
     "32": "icons/icon32.png",
@@ -28,13 +28,5 @@
       "js": ["content.js"],
       "run_at": "document_idle"
     }
-  ],
-  "action": {
-    "default_title": "danDown Integration",
-    "default_icon": {
-      "32": "icons/icon32.png",
-      "128": "icons/icon128.png"
-    },
-    "default_popup": "popup.html"
-  }
+  ]
 }

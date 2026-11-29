@@ -550,13 +550,6 @@ async function extractTabLinks(tabId, mode, fallbackText, pageUrl) {
   return normalized;
 }
 
-function updateBadge(tabId) {
-  const items = tabMedia.get(tabId) || [];
-  const text = items.length > 0 ? String(Math.min(items.length, 99)) : '';
-  chrome.action.setBadgeText({ tabId, text }).catch(() => {});
-  chrome.action.setBadgeBackgroundColor({ tabId, color: '#27272a' }).catch(() => {});
-}
-
 async function notifyTabContent(tabId, items) {
   const { floatingButton } = await getSettings();
   if (!floatingButton) return;
@@ -580,7 +573,6 @@ function recordMedia(tabId, url, type, referrer) {
       }
       if (list.length > 15) list.pop();
       tabMedia.set(tabId, list);
-      updateBadge(tabId);
       notifyTabContent(tabId, list);
     })
     .catch(() => {});
@@ -620,7 +612,6 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading') {
     tabMedia.delete(tabId);
-    updateBadge(tabId);
   }
 });
 

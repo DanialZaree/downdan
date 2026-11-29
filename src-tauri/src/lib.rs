@@ -57,7 +57,10 @@ fn register_url_protocol() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let exe_str = exe.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let exe_str = exe
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
     let cmd_val = format!("\"{exe_str}\" \"%1\"");
 
     let _ = std::process::Command::new("reg.exe")
@@ -180,6 +183,7 @@ pub async fn run() {
             command::update_download_url,
             command::check_aria2_status,
             command::open_extension_folder,
+            command::launch_installer,
             command::get_startup_enabled,
             command::set_startup_enabled,
             command::get_download_list,

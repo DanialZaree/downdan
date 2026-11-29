@@ -1,8 +1,9 @@
 'use client';
 
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import { openPath, openUrl } from '@tauri-apps/plugin-opener';
+import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { FolderOpen, Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -78,11 +79,12 @@ export default function SettingsPage() {
   const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('5');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
 
-  const [currentVersion, setCurrentVersion] = useState('0.1.6');
+  const [currentVersion, setCurrentVersion] = useState('0.1.8');
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [startingUpdateDownload, setStartingUpdateDownload] = useState(false);
+  const [liveUpdateDownloadedBytes, setLiveUpdateDownloadedBytes] = useState(0);
   const [startupEnabled, setStartupEnabled] = useState(true);
 
   const refreshAria2Status = useCallback(async (customPath: string) => {
@@ -179,15 +181,35 @@ export default function SettingsPage() {
     );
   }, [downloads, updateInfo]);
 
+  const matchedUpdateId = matchedUpdateDownload?.id;
+  const matchedUpdateStatus = matchedUpdateDownload?.status;
+  const matchedUpdateDownloadedBytes = matchedUpdateDownload?.downloaded_bytes ?? 0;
+
+  useEffect(() => {
+    setLiveUpdateDownloadedBytes(matchedUpdateDownloadedBytes);
+    if (matchedUpdateId == null || matchedUpdateStatus === Status.Completed) {
+      return undefined;
+    }
+
+    const unlistenPromise = listen<number>(`downloaded_bytes_${matchedUpdateId}`, (ev) => {
+      setLiveUpdateDownloadedBytes(ev.payload);
+    });
+
+    return () => {
+      unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, [matchedUpdateId, matchedUpdateStatus, matchedUpdateDownloadedBytes]);
+
   const updateDownloadPct = useMemo(() => {
-    if (!matchedUpdateDownload || matchedUpdateDownload.total_bytes <= 0) return 0;
-    return Math.min(
-      100,
-      Math.round(
-        (matchedUpdateDownload.downloaded_bytes / matchedUpdateDownload.total_bytes) * 100,
-      ),
-    );
-  }, [matchedUpdateDownload]);
+    if (!matchedUpdateDownload) return 0;
+    const total =
+      matchedUpdateDownload.total_bytes > 0
+        ? matchedUpdateDownload.total_bytes
+        : (updateInfo?.asset?.size ?? 0);
+    if (total <= 0) return 0;
+    const downloaded = Math.max(matchedUpdateDownload.downloaded_bytes, liveUpdateDownloadedBytes);
+    return Math.min(100, Math.round((downloaded / total) * 100));
+  }, [matchedUpdateDownload, liveUpdateDownloadedBytes, updateInfo?.asset?.size]);
 
   const handleDownloadUpdate = async () => {
     if (!updateInfo) return;
@@ -227,7 +249,22 @@ export default function SettingsPage() {
   const handleInstallUpdate = async () => {
     if (!matchedUpdateDownload) return;
     try {
+      await invoke('launch_installer', { path: matchedUpdateDownload.file_path });
+      return;
+    } catch {
+      // Command unavailable on older binaries; try opener plugin next
+    }
+    try {
       await openPath(matchedUpdateDownload.file_path);
+      return;
+    } catch {
+      // Capability may be missing on older binaries; fall back to revealing in folder
+    }
+    try {
+      await revealItemInDir(matchedUpdateDownload.file_path);
+      toast.info('Opened installer folder', {
+        description: `Double-click ${matchedUpdateDownload.file_name} to install the update.`,
+      });
     } catch (err) {
       toast.error('Could not launch installer', { description: String(err) });
     }
@@ -312,6 +349,7 @@ export default function SettingsPage() {
   const isUpdateDownloading =
     matchedUpdateDownload &&
     (matchedUpdateDownload.status === Status.Downloading ||
+      matchedUpdateDownload.status === Status.Writing ||
       matchedUpdateDownload.status === Status.Queued ||
       matchedUpdateDownload.status === Status.Trying);
 
