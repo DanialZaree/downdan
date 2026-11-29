@@ -123,23 +123,67 @@ export function looksLikeDownloadableUrl(text: string): boolean {
   }
 }
 
-export function extractUrlsFromText(text: string): string[] {
-  const matches = text.match(/(?:https?|s?ftp):\/\/[^\s"'<>]+|magnet:\?[^\s"'<>]+/gi) ?? [];
-  const unique = new Set<string>();
-  for (const raw of matches) {
-    if (/^magnet:\?/i.test(raw)) {
-      unique.add(raw.trim());
-      continue;
-    }
-    const cleaned = raw.replace(/[),.;]+$/, '');
-    try {
-      const parsed = new URL(cleaned);
-      if (['http:', 'https:', 'ftp:', 'sftp:'].includes(parsed.protocol)) {
-        unique.add(parsed.toString());
-      }
-    } catch {
-      // ignore malformed URL tokens
+function trimTrailingPunctuation(raw: string): string {
+  let out = raw.trim().replace(/[.,;:!?'"\]}>]+$/, '');
+  while (out.endsWith(')')) {
+    const opens = (out.match(/\(/g) || []).length;
+    const closes = (out.match(/\)/g) || []).length;
+    if (closes > opens) {
+      out = out.slice(0, -1).replace(/[.,;:!?'"\]}>]+$/, '');
+    } else {
+      break;
     }
   }
+  return out;
+}
+
+function tryAddCandidate(raw: string, unique: Set<string>, assumeHttps = false): void {
+  const cleaned = trimTrailingPunctuation(raw);
+  if (!cleaned) return;
+  if (/^magnet:\?/i.test(cleaned)) {
+    unique.add(cleaned);
+    return;
+  }
+  const normalized =
+    assumeHttps && !/^[a-z][a-z0-9+.-]*:\/\//i.test(cleaned) ? `https://${cleaned}` : cleaned;
+  try {
+    const parsed = new URL(normalized);
+    if (['http:', 'https:', 'ftp:', 'sftp:'].includes(parsed.protocol)) {
+      unique.add(parsed.toString());
+    }
+  } catch {
+    // ignore malformed URL tokens
+  }
+}
+
+export function extractUrlsFromText(text: string, html?: string): string[] {
+  const unique = new Set<string>();
+
+  if (html && typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('a[href], video[src], audio[src], source[src]').forEach((el) => {
+        const attr = el.getAttribute('href') || el.getAttribute('src') || '';
+        if (/^(?:https?|s?ftp):\/\/|^magnet:\?/i.test(attr.trim())) {
+          tryAddCandidate(attr, unique, false);
+        }
+      });
+    } catch {
+      // ignore malformed clipboard HTML
+    }
+  }
+
+  const schemeMatches =
+    text.match(/(?:https?|s?ftp):\/\/[^\s"'<>`\[\]{}|\\^]+|magnet:\?[^\s"'<>`\[\]{}|\\^]+/gi) ?? [];
+  for (const raw of schemeMatches) {
+    tryAddCandidate(raw, unique, false);
+  }
+
+  const wwwMatches =
+    text.match(/(?<![a-z0-9@/:.-])www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+\/[^\s"'<>`\[\]{}|\\^]+/gi) ?? [];
+  for (const raw of wwwMatches) {
+    tryAddCandidate(raw, unique, true);
+  }
+
   return Array.from(unique);
 }

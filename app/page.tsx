@@ -4,10 +4,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { AnimatePresence, motion } from 'framer-motion';
-import { DownloadIcon, Pause, Play, Trash2, Upload } from 'lucide-react';
+import { DownloadIcon, ListPlus, Pause, Play, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { BatchImportDialog } from '@/components/batch-import-dialog';
 import DownloadBar from '@/components/download-bar';
 import { EmptyDownloadsIntro } from '@/components/empty-download-intro';
 import { Button } from '@/components/ui/button';
@@ -30,8 +31,9 @@ const statusRank = (s: Status) => {
 };
 
 export default function Page() {
-  const { filteredDownloads, isLoading, removeDownload } = useDownloads();
+  const { filteredDownloads, isLoading, removeDownload, queues, selectedQueueId } = useDownloads();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [queueBatchOpen, setQueueBatchOpen] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [url, setUrl] = useState('');
 
@@ -109,6 +111,11 @@ export default function Page() {
     }
   }, [filteredDownloads]);
 
+  const activeQueue = useMemo(
+    () => (selectedQueueId ? (queues.find((q) => q.id === selectedQueueId) ?? null) : null),
+    [queues, selectedQueueId],
+  );
+
   const ordered = useMemo(() => {
     return [...filteredDownloads].sort((a, b) => {
       const rA = statusRank(a.status);
@@ -144,12 +151,14 @@ export default function Page() {
   }, [ordered]);
 
   const summaryParts = useMemo(() => {
-    const parts = [`${ordered.length} total`];
+    const parts: string[] = [];
+    if (activeQueue) parts.push(activeQueue.name);
+    parts.push(`${ordered.length} total`);
     if (stats.active > 0) parts.push(`${stats.active} active`);
     if (stats.paused > 0) parts.push(`${stats.paused} paused`);
     if (stats.completed > 0) parts.push(`${stats.completed} completed`);
     return parts.join(' · ');
-  }, [ordered.length, stats.active, stats.paused, stats.completed]);
+  }, [activeQueue, ordered.length, stats.active, stats.paused, stats.completed]);
 
   const handlePauseAll = async () => {
     const targets = ordered.filter(
@@ -200,14 +209,31 @@ export default function Page() {
       )}
 
       <div className="bg-background/95 sticky top-0 z-20 pb-2 backdrop-blur-sm">
-        <DownloadBar setUrl={setUrl} url={url} setIsModalOpen={setIsModalOpen} />
+        <DownloadBar
+          setUrl={setUrl}
+          url={url}
+          setIsModalOpen={setIsModalOpen}
+          selectedQueueId={selectedQueueId}
+        />
       </div>
 
-      {ordered.length > 0 && (
+      {(ordered.length > 0 || activeQueue) && (
         <div className="flex items-center justify-between px-0.5 text-xs">
           <span className="text-muted-foreground tabular-nums">{summaryParts}</span>
 
           <div className="flex items-center gap-1">
+            {activeQueue && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                onClick={() => setQueueBatchOpen(true)}
+              >
+                <ListPlus className="mr-1 h-3 w-3" />
+                Add links
+              </Button>
+            )}
             {stats.active > 0 && (
               <Button
                 type="button"
@@ -281,6 +307,12 @@ export default function Page() {
         url={url}
         open={isModalOpen}
         onOpenChange={setIsModalOpen}
+      />
+
+      <BatchImportDialog
+        open={queueBatchOpen}
+        onOpenChange={setQueueBatchOpen}
+        defaultQueueId={selectedQueueId}
       />
     </div>
   );

@@ -1,9 +1,9 @@
 'use client';
 
-import { FileIcon, Settings as SettingsIcon, X } from 'lucide-react';
+import { FileIcon, Layers, Plus, Settings as SettingsIcon, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Sidebar,
@@ -16,6 +16,7 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { getAppSettings } from '@/lib/app-settings';
+import { createQueue, deleteQueue } from '@/lib/queues';
 import { checkForAppUpdates, UPDATE_STATUS_EVENT, type UpdateCheckResult } from '@/lib/updater';
 import { cn } from '@/lib/utils';
 import { iconForMime, labelForMime } from '@/utils/mime-utils';
@@ -25,9 +26,19 @@ import { useDownloads } from './download-context';
 export default function AppSidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { downloads, selectedMimeType, setSelectedMimeType } = useDownloads();
+  const {
+    downloads,
+    queues,
+    selectedMimeType,
+    selectedQueueId,
+    setSelectedMimeType,
+    setSelectedQueueId,
+  } = useDownloads();
   const [bridgeOnline, setBridgeOnline] = useState<boolean | null>(null);
   const [updateAvailableVersion, setUpdateAvailableVersion] = useState<string | null>(null);
+  const [creatingQueue, setCreatingQueue] = useState(false);
+  const [newQueueName, setNewQueueName] = useState('');
+  const newQueueInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -74,6 +85,14 @@ export default function AppSidebar() {
     };
   }, []);
 
+  useEffect(() => {
+    if (creatingQueue) {
+      newQueueInputRef.current?.focus();
+    }
+  }, [creatingQueue]);
+
+  const existingDownloadIds = useMemo(() => new Set(downloads.map((d) => d.id)), [downloads]);
+
   const mimeCounts = downloads.reduce(
     (acc, d) => {
       const mime = (d.content_type || 'application/octet-stream').toLowerCase();
@@ -100,11 +119,21 @@ export default function AppSidebar() {
   });
 
   const total = downloads.length;
-  const isFiltered = selectedMimeType !== null;
+  const isFiltered = selectedMimeType !== null || selectedQueueId !== null;
 
   const goHomeThen = (fn?: () => void) => {
     if (pathname !== '/') router.push('/');
     fn?.();
+  };
+
+  const commitNewQueue = () => {
+    const trimmed = newQueueName.trim();
+    if (trimmed) {
+      const created = createQueue(trimmed);
+      goHomeThen(() => setSelectedQueueId(created.id));
+    }
+    setNewQueueName('');
+    setCreatingQueue(false);
   };
 
   return (
@@ -116,7 +145,12 @@ export default function AppSidebar() {
               <SidebarMenuItem>
                 <SidebarMenuButton
                   isActive={pathname === '/' && !isFiltered}
-                  onClick={() => goHomeThen(() => setSelectedMimeType(null))}
+                  onClick={() =>
+                    goHomeThen(() => {
+                      setSelectedMimeType(null);
+                      setSelectedQueueId(null);
+                    })
+                  }
                   className="h-[34px] w-full justify-between rounded-lg px-2.5 text-[13px]"
                 >
                   <div className="flex min-w-0 items-center gap-2">
@@ -129,13 +163,19 @@ export default function AppSidebar() {
                         tabIndex={0}
                         onClick={(e) => {
                           e.stopPropagation();
-                          goHomeThen(() => setSelectedMimeType(null));
+                          goHomeThen(() => {
+                            setSelectedMimeType(null);
+                            setSelectedQueueId(null);
+                          });
                         }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             e.stopPropagation();
-                            goHomeThen(() => setSelectedMimeType(null));
+                            goHomeThen(() => {
+                              setSelectedMimeType(null);
+                              setSelectedQueueId(null);
+                            });
                           }
                         }}
                         className="text-muted-foreground hover:text-foreground ml-1 inline-flex items-center gap-1 text-xs"
@@ -155,6 +195,107 @@ export default function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
 
+        <SidebarGroup className="py-1">
+          <div className="flex items-center justify-between px-2.5 py-1">
+            <span className="text-muted-foreground/80 text-[11px] font-medium">Queues</span>
+            <button
+              type="button"
+              onClick={() => setCreatingQueue((prev) => !prev)}
+              className="text-muted-foreground hover:text-foreground inline-flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-white/[0.06]"
+              title="Create new queue"
+              aria-label="Create new queue"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <SidebarGroupContent>
+            {creatingQueue && (
+              <div className="px-1 pb-1.5">
+                <input
+                  ref={newQueueInputRef}
+                  type="text"
+                  value={newQueueName}
+                  onChange={(e) => setNewQueueName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitNewQueue();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setNewQueueName('');
+                      setCreatingQueue(false);
+                    }
+                  }}
+                  onBlur={commitNewQueue}
+                  placeholder="Queue name…"
+                  className="bg-input border-border text-foreground placeholder:text-muted-foreground/70 h-8 w-full rounded-lg border px-2.5 text-xs outline-none focus:border-white/25"
+                />
+              </div>
+            )}
+
+            <SidebarMenu>
+              {queues.map((queue) => {
+                const count = queue.downloadIds.filter((id) => existingDownloadIds.has(id)).length;
+                const isSelected = pathname === '/' && selectedQueueId === queue.id;
+                return (
+                  <SidebarMenuItem key={queue.id}>
+                    <SidebarMenuButton
+                      isActive={isSelected}
+                      onClick={() =>
+                        goHomeThen(() => setSelectedQueueId(isSelected ? null : queue.id))
+                      }
+                      className="group h-[34px] w-full justify-between rounded-lg px-2.5 text-[13px]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Layers className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{queue.name}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="text-muted-foreground text-xs tabular-nums">{count}</span>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteQueue(queue.id);
+                            if (selectedQueueId === queue.id) setSelectedQueueId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              deleteQueue(queue.id);
+                              if (selectedQueueId === queue.id) setSelectedQueueId(null);
+                            }
+                          }}
+                          className="text-muted-foreground hover:text-foreground hidden h-4 w-4 items-center justify-center rounded group-hover:inline-flex hover:bg-white/[0.08]"
+                          title="Delete queue"
+                          aria-label={`Delete ${queue.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </span>
+                      </div>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+
+              {queues.length === 0 && !creatingQueue && (
+                <SidebarMenuItem>
+                  <button
+                    type="button"
+                    onClick={() => setCreatingQueue(true)}
+                    className="text-muted-foreground hover:text-foreground flex h-[30px] w-full items-center gap-2 rounded-lg px-2.5 text-xs transition-colors hover:bg-white/[0.04]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>New queue</span>
+                  </button>
+                </SidebarMenuItem>
+              )}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
         {!!total && (
           <SidebarGroup className="py-1">
             <SidebarGroupLabel className="text-muted-foreground/80 px-2.5 text-[11px] font-medium">
@@ -163,7 +304,8 @@ export default function AppSidebar() {
             <SidebarGroupContent>
               <SidebarMenu>
                 {categories.map(([label, { count, mimeTypes }]) => {
-                  const isSelected = mimeTypes.some((mime) => selectedMimeType === mime);
+                  const isSelected =
+                    selectedQueueId === null && mimeTypes.some((mime) => selectedMimeType === mime);
                   const primaryMime = mimeTypes[0];
 
                   return (

@@ -1,0 +1,238 @@
+'use client';
+
+export interface DownloadQueue {
+  id: string;
+  name: string;
+  createdAt: number;
+  downloadIds: number[];
+}
+
+export type UrlItemCategory =
+  | 'Archive'
+  | 'Video'
+  | 'Audio'
+  | 'Programs'
+  | 'Documents'
+  | 'Images'
+  | 'Other';
+
+export interface ParsedUrlItem {
+  url: string;
+  filename: string;
+  ext: string;
+  normalizedExt: string;
+  category: UrlItemCategory;
+  host: string;
+}
+
+const QUEUES_STORAGE_KEY = 'danDown_queues_v1';
+const QUEUES_EVENT = 'danDown-queues-changed';
+
+function readStoredQueues(): DownloadQueue[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(QUEUES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((q) => q && typeof q.id === 'string' && typeof q.name === 'string')
+      .map((q) => ({
+        id: q.id,
+        name: q.name,
+        createdAt: Number(q.createdAt) || Date.now(),
+        downloadIds: Array.isArray(q.downloadIds)
+          ? q.downloadIds.filter((id: unknown) => typeof id === 'number')
+          : [],
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredQueues(queues: DownloadQueue[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(QUEUES_STORAGE_KEY, JSON.stringify(queues));
+    window.dispatchEvent(new CustomEvent(QUEUES_EVENT));
+  } catch (err) {
+    console.error('Failed to persist download queues:', err);
+  }
+}
+
+export function getQueues(): DownloadQueue[] {
+  return readStoredQueues();
+}
+
+export function createQueue(name: string): DownloadQueue {
+  const trimmed = name.trim() || 'New Queue';
+  const queues = readStoredQueues();
+  const created: DownloadQueue = {
+    id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: trimmed,
+    createdAt: Date.now(),
+    downloadIds: [],
+  };
+  writeStoredQueues([...queues, created]);
+  return created;
+}
+
+export function deleteQueue(id: string): void {
+  const queues = readStoredQueues().filter((q) => q.id !== id);
+  writeStoredQueues(queues);
+}
+
+export function assignDownloadsToQueue(queueId: string, downloadIds: number[]): void {
+  if (!queueId || downloadIds.length === 0) return;
+  const queues = readStoredQueues().map((q) => {
+    if (q.id !== queueId) return q;
+    const merged = Array.from(new Set([...q.downloadIds, ...downloadIds]));
+    return { ...q, downloadIds: merged };
+  });
+  writeStoredQueues(queues);
+}
+
+export function removeDownloadFromQueues(downloadId: number): void {
+  const queues = readStoredQueues();
+  let changed = false;
+  const next = queues.map((q) => {
+    if (!q.downloadIds.includes(downloadId)) return q;
+    changed = true;
+    return { ...q, downloadIds: q.downloadIds.filter((id) => id !== downloadId) };
+  });
+  if (changed) writeStoredQueues(next);
+}
+
+export function subscribeQueues(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(QUEUES_EVENT, listener);
+  window.addEventListener('storage', listener);
+  return () => {
+    window.removeEventListener(QUEUES_EVENT, listener);
+    window.removeEventListener('storage', listener);
+  };
+}
+
+function parseCdFilename(raw: string): string {
+  const utfMatch = raw.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+  if (utfMatch?.[1]) {
+    const cleaned = utfMatch[1].trim().replace(/^["']|["']$/g, '');
+    try {
+      const decoded = decodeURIComponent(cleaned).split(/[/\\]/).pop()?.trim() || '';
+      if (decoded) return decoded;
+    } catch {
+      const fb = cleaned.split(/[/\\]/).pop()?.trim() || '';
+      if (fb) return fb;
+    }
+  }
+  const plainMatch = raw.match(/filename\s*=\s*(?:"([^"]+)"|'([^']+)'|([^;]+))/i);
+  const candidate = (plainMatch?.[1] || plainMatch?.[2] || plainMatch?.[3] || '').trim();
+  if (!candidate) return '';
+  try {
+    return decodeURIComponent(candidate).split(/[/\\]/).pop()?.trim() || candidate;
+  } catch {
+    return candidate.split(/[/\\]/).pop()?.trim() || candidate;
+  }
+}
+
+function classifyExtCategory(ext: string, url: string): UrlItemCategory {
+  if (/^magnet:\?/i.test(url)) return 'Archive';
+  const tail = ext.toLowerCase().split('.').pop() || ext.toLowerCase();
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso', 'torrent'].includes(tail)) {
+    return 'Archive';
+  }
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'wmv', 'm3u8', 'mpd'].includes(tail)) {
+    return 'Video';
+  }
+  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus'].includes(tail)) {
+    return 'Audio';
+  }
+  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'apk'].includes(tail)) {
+    return 'Programs';
+  }
+  if (
+    ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'epub', 'rtf'].includes(tail)
+  ) {
+    return 'Documents';
+  }
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(tail)) {
+    return 'Images';
+  }
+  return 'Other';
+}
+
+export function parseUrlItem(rawUrl: string): ParsedUrlItem {
+  const url = rawUrl.trim();
+  if (/^magnet:\?/i.test(url)) {
+    const dnMatch = url.match(/(?:^|[?&])dn=([^&]+)/i)?.[1];
+    let name = 'magnet-download';
+    if (dnMatch) {
+      try {
+        name = decodeURIComponent(dnMatch.replace(/\+/g, ' '));
+      } catch {
+        name = dnMatch;
+      }
+    }
+    return {
+      url,
+      filename: name,
+      ext: 'torrent',
+      normalizedExt: 'torrent',
+      category: 'Archive',
+      host: 'magnet',
+    };
+  }
+
+  let filename = '';
+  let host = '';
+  try {
+    const u = new URL(url);
+    host = u.hostname;
+
+    for (const key of ['response-content-disposition', 'rscd', 'content-disposition']) {
+      const val = u.searchParams.get(key);
+      if (val) {
+        const parsed = parseCdFilename(val);
+        if (parsed) {
+          filename = parsed;
+          break;
+        }
+      }
+    }
+
+    if (!filename) {
+      for (const key of ['filename', 'file', 'name', 'download']) {
+        const val = u.searchParams.get(key)?.trim() || '';
+        if (val && /\.[a-z0-9]{1,10}$/i.test(val)) {
+          filename = val.split(/[/\\]/).pop()?.trim() || val;
+          break;
+        }
+      }
+    }
+
+    if (!filename) {
+      const last = u.pathname.split('/').pop() || '';
+      try {
+        filename = decodeURIComponent(last).trim();
+      } catch {
+        filename = last.trim();
+      }
+    }
+  } catch {
+    filename = url;
+  }
+
+  const compound = filename.match(/\.(tar\.(?:gz|bz2|xz)|app\.tar\.gz)$/i);
+  const single = filename.match(/\.([a-z0-9]{1,10})$/i);
+  const ext = compound ? compound[1].toLowerCase() : single ? single[1].toLowerCase() : '';
+  const normalizedExt = ext === 'app.tar.gz' ? 'tar.gz' : ext;
+
+  return {
+    url,
+    filename: filename || url,
+    ext,
+    normalizedExt,
+    category: classifyExtCategory(ext, url),
+    host,
+  };
+}

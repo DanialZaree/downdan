@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { extractUrlsFromText, getAppSettings, looksLikeDownloadableUrl } from '@/lib/app-settings';
+import { assignDownloadsToQueue } from '@/lib/queues';
 import { cn } from '@/lib/utils';
 import { urlFormSchema } from '@/lib/validation';
 
@@ -18,6 +19,7 @@ import { BatchImportDialog } from './batch-import-dialog';
 import { Form, FormControl, FormField, FormItem } from './ui/form';
 import { Loading } from './ui/loading';
 
+import type { DownloadType } from './types';
 import type React from 'react';
 import type { z } from 'zod';
 
@@ -25,6 +27,7 @@ interface DownloadBarProps {
   setIsModalOpen: (open: boolean) => void;
   url: string;
   setUrl: (url: string) => void;
+  selectedQueueId?: string | null;
 }
 
 interface BatchResult {
@@ -34,7 +37,12 @@ interface BatchResult {
 
 type UrlFormData = z.infer<typeof urlFormSchema>;
 
-export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBarProps) {
+export default function DownloadBar({
+  setIsModalOpen,
+  setUrl,
+  url,
+  selectedQueueId,
+}: DownloadBarProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchInitialText, setBatchInitialText] = useState<string | undefined>(undefined);
@@ -53,37 +61,50 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
     }
   }, [form, url]);
 
-  const queueUrlBatch = useCallback(async (urls: string[]) => {
-    if (urls.length === 0) return;
-    const defaults = getAppSettings();
-    setIsLoading(true);
-    try {
-      const result = await invoke<BatchResult>('add_batch_downloads', {
-        urls,
-        options: {
-          chunk_count: defaults.chunkCount,
-          max_retries: defaults.maxRetries,
-          backoff_factor: defaults.backoffFactor,
-          timeout_secs: defaults.timeoutSecs,
-          engine: defaults.defaultEngine,
-          aria2_path: defaults.aria2Path || undefined,
-          ...(defaults.defaultDownloadDir ? { file_path: defaults.defaultDownloadDir } : {}),
-        },
-      });
-      if (result.added > 0) {
-        toast.success(`Queued ${result.added} download${result.added === 1 ? '' : 's'}`);
-      }
-      if (result.failed.length > 0) {
-        toast.error(`${result.failed.length} URL(s) failed`, {
-          description: result.failed[0],
+  const queueUrlBatch = useCallback(
+    async (urls: string[]) => {
+      if (urls.length === 0) return;
+      const defaults = getAppSettings();
+      setIsLoading(true);
+      try {
+        const beforeList = selectedQueueId
+          ? await invoke<DownloadType[]>('get_download_list').catch(() => [])
+          : [];
+        const beforeIds = new Set(beforeList.map((d) => d.id));
+
+        const result = await invoke<BatchResult>('add_batch_downloads', {
+          urls,
+          options: {
+            chunk_count: defaults.chunkCount,
+            max_retries: defaults.maxRetries,
+            backoff_factor: defaults.backoffFactor,
+            timeout_secs: defaults.timeoutSecs,
+            engine: defaults.defaultEngine,
+            aria2_path: defaults.aria2Path || undefined,
+            ...(defaults.defaultDownloadDir ? { file_path: defaults.defaultDownloadDir } : {}),
+          },
         });
+        if (selectedQueueId) {
+          const afterList = await invoke<DownloadType[]>('get_download_list').catch(() => []);
+          const newIds = afterList.filter((d) => !beforeIds.has(d.id)).map((d) => d.id);
+          if (newIds.length > 0) assignDownloadsToQueue(selectedQueueId, newIds);
+        }
+        if (result.added > 0) {
+          toast.success(`Queued ${result.added} download${result.added === 1 ? '' : 's'}`);
+        }
+        if (result.failed.length > 0) {
+          toast.error(`${result.failed.length} URL(s) failed`, {
+            description: result.failed[0],
+          });
+        }
+      } catch (err) {
+        toast.error('Batch download failed', { description: String(err) });
+      } finally {
+        setIsLoading(false);
       }
-    } catch (err) {
-      toast.error('Batch download failed', { description: String(err) });
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    [selectedQueueId],
+  );
 
   useEffect(() => {
     const checkClipboard = async () => {
@@ -102,11 +123,15 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
           setClipboardBatch(multiUrls);
           return;
         }
-        if (!form.getValues('url').trim() && looksLikeDownloadableUrl(clip)) {
+        if (
+          multiUrls.length === 1 &&
+          !form.getValues('url').trim() &&
+          looksLikeDownloadableUrl(multiUrls[0])
+        ) {
           lastCapturedClipboard.current = clip;
           setClipboardBatch([]);
-          setUrl(clip);
-          form.setValue('url', clip, { shouldValidate: true });
+          setUrl(multiUrls[0]);
+          form.setValue('url', multiUrls[0], { shouldValidate: true });
           toast.info('Download link detected from clipboard');
         }
       } catch {
@@ -120,6 +145,7 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
 
   useEffect(() => {
     const handleGlobalPaste = (ev: ClipboardEvent) => {
+      if (batchOpen) return;
       const active = document.activeElement as HTMLElement | null;
       if (
         active &&
@@ -128,23 +154,25 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
         return;
       }
 
-      const text = ev.clipboardData?.getData('text') || '';
-      const urls = extractUrlsFromText(text);
+      const plain = ev.clipboardData?.getData('text/plain') || '';
+      const html = ev.clipboardData?.getData('text/html') || '';
+      const urls = extractUrlsFromText(plain, html);
       if (urls.length >= 2) {
         ev.preventDefault();
         setClipboardBatch([]);
-        void queueUrlBatch(urls);
+        setBatchInitialText(urls.join('\n'));
+        setBatchOpen(true);
       } else if (urls.length === 1) {
         ev.preventDefault();
         setUrl(urls[0]);
         form.setValue('url', urls[0], { shouldValidate: true });
-        toast.info('Pasted download link — press Add or Enter to start');
+        toast.info('Extracted download link — press Add or Enter to start');
       }
     };
 
     window.addEventListener('paste', handleGlobalPaste);
     return () => window.removeEventListener('paste', handleGlobalPaste);
-  }, [form, queueUrlBatch, setUrl]);
+  }, [batchOpen, form, setUrl]);
 
   const urlError = form.formState.errors.url;
   const hasUrl = url.trim().length > 0;
@@ -159,13 +187,19 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
     if (multiUrls.length >= 2) {
       form.setValue('url', '');
       setUrl('');
-      await queueUrlBatch(multiUrls);
+      setBatchInitialText(multiUrls.join('\n'));
+      setBatchOpen(true);
       return;
     }
 
     const defaults = getAppSettings();
     setIsLoading(true);
     try {
+      const beforeList = selectedQueueId
+        ? await invoke<DownloadType[]>('get_download_list').catch(() => [])
+        : [];
+      const beforeIds = new Set(beforeList.map((d) => d.id));
+
       await invoke('add_new_download', {
         url: trimmed,
         options: {
@@ -178,6 +212,11 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
           ...(defaults.defaultDownloadDir ? { file_path: defaults.defaultDownloadDir } : {}),
         },
       });
+      if (selectedQueueId) {
+        const afterList = await invoke<DownloadType[]>('get_download_list').catch(() => []);
+        const newIds = afterList.filter((d) => !beforeIds.has(d.id)).map((d) => d.id);
+        if (newIds.length > 0) assignDownloadsToQueue(selectedQueueId, newIds);
+      }
       form.setValue('url', '');
       setUrl('');
     } catch (error) {
@@ -219,18 +258,23 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
   };
 
   const handleInputPaste = (ev: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = ev.clipboardData.getData('text');
-    const urls = extractUrlsFromText(pasted);
+    const pasted = ev.clipboardData.getData('text/plain') || '';
+    const html = ev.clipboardData.getData('text/html') || '';
+    const urls = extractUrlsFromText(pasted, html);
     if (urls.length >= 2) {
       ev.preventDefault();
       form.setValue('url', '');
       setUrl('');
       setClipboardBatch([]);
-      void queueUrlBatch(urls);
+      setBatchInitialText(urls.join('\n'));
+      setBatchOpen(true);
     } else if (urls.length === 1 && pasted !== urls[0]) {
       ev.preventDefault();
       setUrl(urls[0]);
       form.setValue('url', urls[0], { shouldValidate: true });
+      if (pasted.trim() !== urls[0]) {
+        toast.info('Extracted link from pasted text');
+      }
     }
   };
 
@@ -243,6 +287,7 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
           if (!next) setBatchInitialText(undefined);
         }}
         initialText={batchInitialText}
+        defaultQueueId={selectedQueueId}
       />
 
       <div
@@ -259,6 +304,18 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
           <form
             className="flex min-w-0 flex-1 items-center gap-1.5"
             onSubmit={form.handleSubmit(handleSubmit, (errors) => {
+              const embedded = extractUrlsFromText(form.getValues('url'));
+              if (embedded.length >= 2) {
+                form.setValue('url', '');
+                setUrl('');
+                setBatchInitialText(embedded.join('\n'));
+                setBatchOpen(true);
+                return;
+              }
+              if (embedded.length === 1) {
+                void handleSubmit({ url: embedded[0] });
+                return;
+              }
               if (errors.url?.message) {
                 toast.error(errors.url.message);
               }
@@ -358,12 +415,12 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
               size="sm"
               className="h-6 rounded-md px-2.5 text-xs font-medium"
               onClick={() => {
-                const batch = clipboardBatch;
+                setBatchInitialText(clipboardBatch.join('\n'));
                 setClipboardBatch([]);
-                void queueUrlBatch(batch);
+                setBatchOpen(true);
               }}
             >
-              Download all
+              Review &amp; Download
             </Button>
             <Button
               type="button"
@@ -371,12 +428,12 @@ export default function DownloadBar({ setIsModalOpen, setUrl, url }: DownloadBar
               size="sm"
               className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
               onClick={() => {
-                setBatchInitialText(clipboardBatch.join('\n'));
+                const batch = clipboardBatch;
                 setClipboardBatch([]);
-                setBatchOpen(true);
+                void queueUrlBatch(batch);
               }}
             >
-              Edit
+              Download all
             </Button>
             <Button
               type="button"
