@@ -33,7 +33,7 @@ export function QueueSettingsDialog({
   onOpenChange: (open: boolean) => void;
   queue: DownloadQueue | null;
 }) {
-  const [maxConcurrent, setMaxConcurrent] = useState(2);
+  const [maxConcurrent, setMaxConcurrent] = useState(16);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [startTime, setStartTime] = useState('02:00');
   const [stopTime, setStopTime] = useState('07:00');
@@ -52,7 +52,7 @@ export function QueueSettingsDialog({
 
   const handleSave = () => {
     updateQueue(queue.id, {
-      maxConcurrent: Math.max(1, Math.min(16, Math.round(maxConcurrent) || 1)),
+      maxConcurrent: Math.max(1, Math.min(16, Math.round(maxConcurrent) || 16)),
       scheduleEnabled,
       startTime,
       stopTime,
@@ -75,7 +75,7 @@ export function QueueSettingsDialog({
         </DialogHeader>
 
         <div className="space-y-4 text-xs">
-          <div className="border-border bg-background flex items-center justify-between rounded-xl border px-3 py-2.5">
+          <div className="border-border bg-background flex items-center justify-between gap-4 rounded-xl border px-3 py-2.5">
             <div>
               <div className="text-foreground font-medium">Max concurrent downloads</div>
               <div className="text-muted-foreground text-[11px]">
@@ -139,7 +139,7 @@ export function QueueSettingsDialog({
             )}
           </div>
 
-          <div className="border-border bg-background flex items-center justify-between rounded-xl border px-3 py-2.5">
+          <div className="border-border bg-background flex items-center justify-between gap-4 rounded-xl border px-3 py-2.5">
             <div>
               <div className="text-foreground font-medium">When queue finishes</div>
               <div className="text-muted-foreground text-[11px]">

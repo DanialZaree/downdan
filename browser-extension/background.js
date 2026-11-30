@@ -1,6 +1,6 @@
 const BRIDGE_BASE = 'http://127.0.0.1:17890';
 const sessionStore = chrome.storage?.session || chrome.storage?.local;
-const MIN_CAPTURE_BYTES = 1024 * 1024; // 1 MiB threshold for auto-intercept
+const MIN_CAPTURE_BYTES = 0; // Default 0 MB captures all sizes unless user sets a threshold
 const MIN_DIRECT_MEDIA_BYTES = 512 * 1024; // Ignore tiny segment chunks (< 512 KiB)
 const POPUP_DEDUPE_MS = 4000;
 
@@ -35,7 +35,7 @@ const DEFAULT_PREFS = {
   showPopup: true,
   floatingButton: true,
   selectionPill: true,
-  minCaptureMb: 1,
+  minCaptureMb: 0,
   ignoredDomains: [],
   ignoredExts: [],
 };
@@ -53,18 +53,62 @@ async function syncBridgeDefaults(force = false) {
     });
     if (!res.ok) return;
     const data = await res.json();
+    const parsedMin = Number(data.ext_min_capture_mb);
     const patch = {
       autoIntercept: data.ext_auto_intercept !== false,
       showPopup: data.ext_show_popup !== false,
       floatingButton: data.ext_floating_button !== false,
       selectionPill: data.ext_selection_pill !== false,
-      minCaptureMb: Number(data.ext_min_capture_mb) > 0 ? Number(data.ext_min_capture_mb) : 1,
+      minCaptureMb: Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : 0,
       ignoredDomains: Array.isArray(data.ext_ignored_domains) ? data.ext_ignored_domains : [],
       ignoredExts: Array.isArray(data.ext_ignored_exts) ? data.ext_ignored_exts : [],
     };
     await chrome.storage.local.set(patch);
+    void syncVideoCookiesToBridge();
   } catch {
     // bridge offline; keep cached storage values
+  }
+}
+
+async function syncVideoCookiesToBridge() {
+  if (!chrome.cookies?.getAll) return;
+  try {
+    const all = await chrome.cookies.getAll({});
+    const suffixes = [
+      'youtube.com',
+      'google.com',
+      'x.com',
+      'twitter.com',
+      'instagram.com',
+      'tiktok.com',
+      'twitch.tv',
+      'vimeo.com',
+      'soundcloud.com',
+    ];
+    const matched = all.filter((c) => {
+      const dom = String(c.domain || '')
+        .replace(/^\./, '')
+        .toLowerCase();
+      return suffixes.some((s) => dom === s || dom.endsWith(`.${s}`));
+    });
+    if (matched.length === 0) return;
+    const lines = ['# Netscape HTTP Cookie File'];
+    for (const c of matched) {
+      const dom = String(c.domain || '');
+      const sub = dom.startsWith('.') ? 'TRUE' : 'FALSE';
+      const path = c.path || '/';
+      const sec = c.secure ? 'TRUE' : 'FALSE';
+      const exp = c.expirationDate ? Math.floor(c.expirationDate) : 0;
+      lines.push(`${dom}\t${sub}\t${path}\t${sec}\t${exp}\t${c.name}\t${c.value}`);
+    }
+    await fetch(`${BRIDGE_BASE}/cookies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ netscape_cookies: `${lines.join('\n')}\n` }),
+      signal: AbortSignal.timeout(800),
+    });
+  } catch {
+    // ignore if bridge offline
   }
 }
 
@@ -684,12 +728,14 @@ chrome.runtime.onInstalled.addListener(async () => {
     'showPopup',
     'floatingButton',
     'selectionPill',
+    'minCaptureMb',
   ]);
   const defaultsToSet = {};
   if (existing.autoIntercept === undefined) defaultsToSet.autoIntercept = true;
   if (existing.showPopup === undefined) defaultsToSet.showPopup = true;
   if (existing.floatingButton === undefined) defaultsToSet.floatingButton = true;
   if (existing.selectionPill === undefined) defaultsToSet.selectionPill = true;
+  if (existing.minCaptureMb === undefined) defaultsToSet.minCaptureMb = 0;
   if (Object.keys(defaultsToSet).length > 0) {
     await chrome.storage.local.set(defaultsToSet);
   }
@@ -1022,8 +1068,9 @@ chrome.downloads.onCreated.addListener(async (item) => {
   }
 
   const settings = await getSettings();
-  const minBytes = Math.max(0.1, Number(settings.minCaptureMb ?? 1)) * 1024 * 1024;
-  if (item.totalBytes > 0 && item.totalBytes < minBytes) return;
+  const rawMinMb = Number(settings.minCaptureMb ?? 0);
+  const minBytes = Number.isFinite(rawMinMb) && rawMinMb > 0 ? rawMinMb * 1024 * 1024 : 0;
+  if (minBytes > 0 && item.totalBytes > 0 && item.totalBytes < minBytes) return;
 
   if (!settings.autoIntercept) return;
   if (isIgnoredByRules(targetUrl, item.referrer, settings)) return;

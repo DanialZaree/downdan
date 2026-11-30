@@ -54,7 +54,7 @@ impl Default for AppDefaultsPayload {
             ext_show_popup: true,
             ext_floating_button: true,
             ext_selection_pill: true,
-            ext_min_capture_mb: 1.0,
+            ext_min_capture_mb: 0.0,
             ext_ignored_domains: Vec::new(),
             ext_ignored_exts: Vec::new(),
         }
@@ -64,11 +64,25 @@ impl Default for AppDefaultsPayload {
 static APP_DEFAULTS: Lazy<RwLock<AppDefaultsPayload>> =
     Lazy::new(|| RwLock::new(AppDefaultsPayload::default()));
 
+static EXTENSION_COOKIES: Lazy<RwLock<String>> = Lazy::new(|| RwLock::new(String::new()));
+
+pub fn get_extension_netscape_cookies() -> String {
+    EXTENSION_COOKIES
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
 pub fn current_app_defaults() -> AppDefaultsPayload {
     APP_DEFAULTS
         .read()
         .map(|g| g.clone())
         .unwrap_or_default()
+}
+
+#[derive(Debug, Deserialize)]
+struct CookiesSyncPayload {
+    netscape_cookies: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,7 +220,7 @@ async fn handle_connection(mut stream: TcpStream) {
                 if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                     break pos + 4;
                 }
-                if buf.len() > 64 * 1024 {
+                if buf.len() > 512 * 1024 {
                     return;
                 }
             }
@@ -232,7 +246,7 @@ async fn handle_connection(mut stream: TcpStream) {
         })
         .unwrap_or(0);
 
-    if content_length > 256 * 1024 {
+    if content_length > 512 * 1024 {
         let _ = write_json(&mut stream, 413, false, "Payload too large", None).await;
         return;
     }
@@ -280,7 +294,7 @@ async fn handle_connection(mut stream: TcpStream) {
                     guard.ext_show_popup = parsed.ext_show_popup;
                     guard.ext_floating_button = parsed.ext_floating_button;
                     guard.ext_selection_pill = parsed.ext_selection_pill;
-                    guard.ext_min_capture_mb = parsed.ext_min_capture_mb.clamp(0.1, 1024.0);
+                    guard.ext_min_capture_mb = parsed.ext_min_capture_mb.clamp(0.0, 1024.0);
                     guard.ext_ignored_domains = parsed
                         .ext_ignored_domains
                         .into_iter()
@@ -298,6 +312,17 @@ async fn handle_connection(mut stream: TcpStream) {
                 let _ = write_json(&mut stream, 200, true, "Defaults synced", None).await;
             } else {
                 let _ = write_json(&mut stream, 400, false, "Invalid defaults payload", None).await;
+            }
+        }
+        ("POST", "/cookies") => {
+            let body = &buf[header_end..buf.len().min(header_end + content_length)];
+            if let Ok(parsed) = serde_json::from_slice::<CookiesSyncPayload>(body) {
+                if let Ok(mut guard) = EXTENSION_COOKIES.write() {
+                    *guard = parsed.netscape_cookies;
+                }
+                let _ = write_json(&mut stream, 200, true, "Cookies synced", None).await;
+            } else {
+                let _ = write_json(&mut stream, 400, false, "Invalid cookies payload", None).await;
             }
         }
         ("GET", "/probe") => {
@@ -752,8 +777,13 @@ async fn handle_open(stream: &mut TcpStream, download_id: i64, mode: &str) {
     let result = if mode == "folder" {
         #[cfg(target_os = "windows")]
         {
-            std::process::Command::new("explorer")
-                .arg(format!("/select,{}", path))
+            use std::os::windows::process::CommandExt;
+            let norm = path.trim_start_matches(r"\\?\").replace('/', r"\");
+            std::process::Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{norm}\""))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn()
         }
         #[cfg(target_os = "macos")]
@@ -773,11 +803,12 @@ async fn handle_open(stream: &mut TcpStream, download_id: i64, mode: &str) {
     } else {
         #[cfg(target_os = "windows")]
         {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", &path])
-                .creation_flags(CREATE_NO_WINDOW)
+            let norm = path.trim_start_matches(r"\\?\").replace('/', r"\");
+            std::process::Command::new("explorer.exe")
+                .arg(&norm)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn()
         }
         #[cfg(target_os = "macos")]

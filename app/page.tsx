@@ -6,13 +6,14 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { save } from '@tauri-apps/plugin-dialog';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Clock,
   DownloadIcon,
   FileDown,
+  Layers,
   ListPlus,
   Pause,
   Play,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
@@ -354,8 +355,8 @@ export default function Page() {
   }
 
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="relative mx-auto w-full max-w-4xl flex-1 space-y-3 px-5 py-4">
+    <div className="flex min-h-full w-full min-w-0 flex-col">
+      <div className="relative mx-auto w-full max-w-4xl min-w-0 flex-1 space-y-3 px-6 py-5">
         {isDraggingFiles && (
           <div className="bg-background/85 fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 backdrop-blur-sm">
             <div className="border-primary/60 bg-card flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-10 py-8 shadow-lg">
@@ -496,53 +497,65 @@ export default function Page() {
         </div>
 
         {activeQueue && (
-          <div className="bg-card border-border flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="text-foreground font-medium">{activeQueue.name}</span>
-              <span className="text-muted-foreground text-[11px] tabular-nums">
-                Max {activeQueue.maxConcurrent} concurrent
-                {activeQueue.scheduleEnabled
-                  ? ` · Scheduled ${activeQueue.startTime}–${activeQueue.stopTime}`
-                  : ''}
+          <div className="bg-card border-border flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="text-muted-foreground grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-white/[0.06] bg-white/[0.03]">
+                <Layers className="h-3.5 w-3.5" />
+              </div>
+              <span className="text-foreground truncate text-[13px] leading-none font-semibold">
+                {activeQueue.name}
               </span>
+              <span className="text-muted-foreground border-border bg-background inline-flex h-5 shrink-0 items-center rounded-md border px-1.5 text-[11px] leading-none tabular-nums">
+                {activeQueue.maxConcurrent} concurrent
+              </span>
+              {activeQueue.scheduleEnabled && (
+                <span className="text-muted-foreground border-border bg-background inline-flex h-5 shrink-0 items-center rounded-md border px-1.5 text-[11px] leading-none tabular-nums">
+                  {activeQueue.startTime}–{activeQueue.stopTime}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-1.5">
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1.5 px-2.5 text-xs"
+                onClick={() => setQueueBatchOpen(true)}
+              >
+                <ListPlus className="h-3.5 w-3.5" />
+                Add links
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1.5 px-2.5 text-xs"
+                onClick={() => setQueueSettingsOpen(true)}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Settings
+              </Button>
               <Button
                 type="button"
                 size="sm"
                 variant={activeQueue.running ? 'outline' : 'default'}
-                className={`h-7 text-xs ${
+                className={`h-7 gap-1.5 px-3 text-xs ${
                   activeQueue.running ? '' : 'bg-white text-black hover:bg-zinc-200'
                 }`}
                 onClick={handleToggleQueueRunning}
               >
                 {activeQueue.running ? (
                   <>
-                    <Pause className="mr-1 h-3 w-3" /> Stop Queue
+                    <Pause className="h-3.5 w-3.5" />
+                    Stop
                   </>
                 ) : (
                   <>
-                    <Play className="mr-1 h-3 w-3" /> Start Queue
+                    <Play className="h-3.5 w-3.5" />
+                    Start
                   </>
                 )}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 text-xs"
-                onClick={() => setQueueSettingsOpen(true)}
-              >
-                <Clock className="mr-1 h-3 w-3" /> Schedule
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 text-xs"
-                onClick={() => setQueueBatchOpen(true)}
-              >
-                <ListPlus className="mr-1 h-3 w-3" /> Add links
               </Button>
             </div>
           </div>

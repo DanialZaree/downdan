@@ -9,6 +9,7 @@
     "core:default",
     "opener:default",
     "opener:allow-open-path",
+    "opener:allow-reveal-item-in-dir",
     "http:default",
     "core:window:allow-start-dragging",
     "notification:default",
@@ -22,6 +23,11 @@
           "name": "binaries/aria2c",
           "sidecar": true,
           "args": true
+        },
+        {
+          "name": "binaries/yt-dlp",
+          "sidecar": true,
+          "args": true
         }
       ]
     },
@@ -30,6 +36,11 @@
       "allow": [
         {
           "name": "binaries/aria2c",
+          "sidecar": true,
+          "args": true
+        },
+        {
+          "name": "binaries/yt-dlp",
           "sidecar": true,
           "args": true
         }

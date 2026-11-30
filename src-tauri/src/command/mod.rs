@@ -240,32 +240,39 @@ pub async fn open_extension_folder(app: tauri::AppHandle) -> Result<String, Stri
 }
 
 fn spawn_os_open(path: &str) -> Result<(), String> {
-    let target = Path::new(path);
+    let cleaned = path.trim_start_matches(r"\\?\");
+    let target = Path::new(cleaned);
     if !target.is_file() {
-        return Err(format!("File not found: {path}"));
+        return Err(format!("File not found: {cleaned}"));
     }
-    let cleaned = path.trim_start_matches(r"\\?\").to_string();
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &cleaned])
-            .creation_flags(CREATE_NO_WINDOW)
+        let win_path = cleaned.replace('/', r"\");
+        std::process::Command::new("explorer.exe")
+            .arg(&win_path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(&cleaned)
+            .arg(cleaned)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::process::Command::new("xdg-open")
-            .arg(&cleaned)
+            .arg(cleaned)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -273,31 +280,171 @@ fn spawn_os_open(path: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn reveal_download_file(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let cleaned = path.trim_start_matches(r"\\?\").replace('/', r"\");
+        let target = Path::new(&cleaned);
+        if target.exists() {
+            std::process::Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{cleaned}\""))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else if let Some(parent) = target.parent().filter(|p| p.is_dir()) {
+            std::process::Command::new("explorer.exe")
+                .arg(parent)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            return Err(format!("Folder not found for: {cleaned}"));
+        }
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let cleaned = path.trim_start_matches(r"\\?\");
+        std::process::Command::new("open")
+            .args(["-R", cleaned])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let cleaned = path.trim_start_matches(r"\\?\");
+        let target = Path::new(cleaned);
+        let dir = if target.is_dir() {
+            target.to_path_buf()
+        } else {
+            target
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| Path::new(".").to_path_buf())
+        };
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+}
+
+fn is_self_installer_path(path: &str) -> bool {
+    Path::new(path.trim_start_matches(r"\\?\"))
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower.contains("dandown")
+                && (lower.contains("setup")
+                    || lower.contains("install")
+                    || lower.ends_with(".msi")
+                    || lower.ends_with(".dmg")
+                    || lower.ends_with(".appimage")
+                    || lower.ends_with(".deb")
+                    || lower.ends_with(".rpm"))
+        })
+}
+
+#[tauri::command]
 pub async fn launch_installer(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let cleaned = path.trim_start_matches(r"\\?\").to_string();
+    if !Path::new(&cleaned).is_file() {
+        return Err(format!("File not found: {path}"));
+    }
+
     let is_win_installer = cfg!(target_os = "windows")
-        && Path::new(&path)
+        && Path::new(&cleaned)
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "exe" | "msi"));
 
+    #[cfg(target_os = "windows")]
     if is_win_installer {
-        if let Some(engine_state) = app.try_state::<Arc<EngineState>>() {
-            engine_state.shutdown_gracefully().await;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
         }
-        aria2::shutdown().await;
-    }
 
-    spawn_os_open(&path)?;
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(250), async {
+            if let Some(engine_state) = app.try_state::<Arc<EngineState>>() {
+                engine_state.shutdown_gracefully().await;
+            }
+            aria2::shutdown().await;
+        })
+        .await;
 
-    if is_win_installer {
-        let app_for_exit = app.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            app_for_exit.exit(0);
+        for img in [
+            "aria2c.exe",
+            "aria2c-x86_64-pc-windows-msvc.exe",
+            "yt-dlp.exe",
+        ] {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", img, "/T"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+
+        let launched = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Start-Sleep -Milliseconds 1000; Start-Process -FilePath $env:DANDOWN_INSTALLER_PATH",
+            ])
+            .env("DANDOWN_INSTALLER_PATH", &cleaned)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn();
+
+        if launched.is_err() {
+            std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "ping -n 2 127.0.0.1 >nul & start \"\" \"%DANDOWN_INSTALLER_PATH%\"",
+                ])
+                .env("DANDOWN_INSTALLER_PATH", &cleaned)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            std::process::exit(0);
         });
+
+        return Ok(());
     }
 
-    Ok(())
+    let _ = is_win_installer;
+    spawn_os_open(&cleaned)
 }
 
 #[tauri::command]
@@ -443,7 +590,10 @@ pub fn remove_download(id: i64, remove_file: bool) {
 }
 
 #[tauri::command]
-pub async fn open_download_file(path: String) -> Result<(), String> {
+pub async fn open_download_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    if is_self_installer_path(&path) {
+        return launch_installer(app, path).await;
+    }
     spawn_os_open(&path)
 }
 
@@ -556,8 +706,10 @@ pub async fn check_ytdlp_status(custom_path: Option<String>) -> YtdlpStatusInfo 
 pub async fn probe_video_formats(
     url: String,
     custom_path: Option<String>,
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 ) -> Result<VideoProbeInfo, String> {
-    ytdlp::probe_formats(url, custom_path).await
+    ytdlp::probe_formats(url, custom_path, cookies_browser, cookies_file).await
 }
 
 #[tauri::command]
@@ -567,6 +719,17 @@ pub async fn download_video_with_ytdlp(
     title: Option<String>,
     save_dir: Option<String>,
     custom_path: Option<String>,
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 ) -> Result<i64, String> {
-    ytdlp::start_ytdlp_download(url, format_id, title, save_dir, custom_path).await
+    ytdlp::start_ytdlp_download(
+        url,
+        format_id,
+        title,
+        save_dir,
+        custom_path,
+        cookies_browser,
+        cookies_file,
+    )
+    .await
 }

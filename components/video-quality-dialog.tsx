@@ -2,7 +2,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import { Film, FolderOpen, Loader2, Music } from 'lucide-react';
+import { Film, FolderOpen, KeyRound, Loader2, Music, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { getAppSettings } from '@/lib/app-settings';
+import { getAppSettings, saveAppSettings } from '@/lib/app-settings';
 import { assignDownloadsToQueue, type DownloadQueue } from '@/lib/queues';
 
 interface VideoFormatOption {
@@ -39,6 +39,7 @@ interface VideoProbeInfo {
   duration: number | null;
   thumbnail: string | null;
   webpage_url: string;
+  resolved_cookies_source?: string | null;
   formats: VideoFormatOption[];
 }
 
@@ -79,6 +80,9 @@ export function VideoQualityDialog({
   const [selectedFormatId, setSelectedFormatId] = useState('bestvideo+bestaudio/best');
   const [saveDir, setSaveDir] = useState('');
   const [targetQueueId, setTargetQueueId] = useState(selectedQueueId || '');
+  const [cookiesBrowser, setCookiesBrowser] = useState('auto');
+  const [cookiesFile, setCookiesFile] = useState('');
+  const [probeTrigger, setProbeTrigger] = useState(0);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -86,13 +90,20 @@ export function VideoQualityDialog({
     const settings = getAppSettings();
     setSaveDir(settings.defaultDownloadDir || '');
     setTargetQueueId(selectedQueueId || '');
+    setCookiesBrowser(settings.ytdlpCookiesBrowser || 'auto');
+    setCookiesFile(settings.ytdlpCookiesFile || '');
     setProbe(null);
     setProbeError(null);
     setProbing(true);
 
+    const activeBrowser = settings.ytdlpCookiesBrowser || 'auto';
+    const activeFile = activeBrowser === 'file' ? settings.ytdlpCookiesFile || '' : '';
+
     invoke<VideoProbeInfo>('probe_video_formats', {
       url,
       customPath: settings.ytdlpPath || null,
+      cookiesBrowser: activeBrowser,
+      cookiesFile: activeFile || null,
     })
       .then((res) => {
         setProbe(res);
@@ -104,7 +115,36 @@ export function VideoQualityDialog({
         setProbeError(String(err));
       })
       .finally(() => setProbing(false));
-  }, [isOpen, url, selectedQueueId]);
+  }, [isOpen, url, selectedQueueId, probeTrigger]);
+
+  const handleCookieSourceChange = (nextSource: string) => {
+    setCookiesBrowser(nextSource);
+    const cur = getAppSettings();
+    saveAppSettings({ ...cur, ytdlpCookiesBrowser: nextSource });
+    if (nextSource !== 'file') {
+      setProbeTrigger((n) => n + 1);
+    }
+  };
+
+  const handleBrowseCookiesFile = async () => {
+    try {
+      const picked = await open({
+        directory: false,
+        multiple: false,
+        title: 'Select cookies.txt (Netscape format)',
+        filters: [{ name: 'Cookies file', extensions: ['txt'] }],
+      });
+      if (typeof picked === 'string') {
+        setCookiesFile(picked);
+        setCookiesBrowser('file');
+        const cur = getAppSettings();
+        saveAppSettings({ ...cur, ytdlpCookiesBrowser: 'file', ytdlpCookiesFile: picked });
+        setProbeTrigger((n) => n + 1);
+      }
+    } catch {
+      // ignore cancel
+    }
+  };
 
   const handleBrowseFolder = async () => {
     try {
@@ -117,6 +157,15 @@ export function VideoQualityDialog({
 
   const handleDownload = async () => {
     const settings = getAppSettings();
+    let effectiveBrowser = cookiesBrowser;
+    let effectiveFile = cookiesBrowser === 'file' ? cookiesFile : '';
+    const resolved = probe?.resolved_cookies_source || '';
+    if (resolved.startsWith('browser:')) {
+      effectiveBrowser = resolved.slice('browser:'.length);
+    } else if (resolved.startsWith('file:')) {
+      effectiveFile = resolved.slice('file:'.length);
+    }
+
     setSubmitting(true);
     try {
       const downloadId = await invoke<number>('download_video_with_ytdlp', {
@@ -125,6 +174,8 @@ export function VideoQualityDialog({
         title: probe?.title || null,
         saveDir: saveDir || null,
         customPath: settings.ytdlpPath || null,
+        cookiesBrowser: effectiveBrowser || null,
+        cookiesFile: effectiveFile || null,
       });
       if (targetQueueId && typeof downloadId === 'number') {
         assignDownloadsToQueue(targetQueueId, [downloadId]);
@@ -161,12 +212,50 @@ export function VideoQualityDialog({
             <div className="border-border bg-background rounded-lg border p-3 text-xs leading-relaxed text-amber-300">
               {probeError}
             </div>
-            <p className="text-muted-foreground text-xs">
-              Install <code className="text-foreground">yt-dlp</code> (e.g.{' '}
-              <code className="text-foreground">winget install yt-dlp.yt-dlp</code>) and optionally{' '}
-              <code className="text-foreground">ffmpeg</code> for 1080p/4K merging, or configure the
-              path in Settings.
-            </p>
+
+            <div className="space-y-1.5">
+              <div className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
+                <KeyRound className="h-3 w-3" />
+                <span>Browser cookies</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Select value={cookiesBrowser} onValueChange={handleCookieSourceChange}>
+                  <SelectTrigger className="!h-8 flex-1 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto (Extension / Browser)</SelectItem>
+                    <SelectItem value="firefox">Firefox</SelectItem>
+                    <SelectItem value="edge">Microsoft Edge</SelectItem>
+                    <SelectItem value="brave">Brave</SelectItem>
+                    <SelectItem value="chrome">Google Chrome</SelectItem>
+                    <SelectItem value="file">Cookies.txt file…</SelectItem>
+                    <SelectItem value="none">None</SelectItem>
+                  </SelectContent>
+                </Select>
+                {cookiesBrowser === 'file' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1 px-2.5 text-xs"
+                    onClick={handleBrowseCookiesFile}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    {cookiesFile ? 'Change…' : 'Browse…'}
+                  </Button>
+                )}
+              </div>
+              {cookiesBrowser === 'file' && cookiesFile && (
+                <p
+                  className="text-muted-foreground truncate font-mono text-[10px]"
+                  title={cookiesFile}
+                >
+                  {cookiesFile}
+                </p>
+              )}
+            </div>
+
             <DialogFooter>
               <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
                 Cancel
@@ -182,16 +271,44 @@ export function VideoQualityDialog({
               >
                 Download URL directly
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="gap-1.5 bg-white text-black hover:bg-zinc-200"
+                onClick={() => setProbeTrigger((n) => n + 1)}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </Button>
             </DialogFooter>
           </div>
         ) : probe ? (
           <div className="space-y-4">
-            <div className="border-border bg-background rounded-xl border px-3 py-2.5">
-              <div className="text-foreground text-xs font-medium">{probe.title}</div>
-              <div className="text-muted-foreground mt-0.5 text-[11px]">
-                {[probe.uploader, fmtDuration(probe.duration)].filter(Boolean).join(' · ') ||
-                  'Ready to download'}
+            <div className="border-border bg-background flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-foreground truncate text-xs font-medium">{probe.title}</div>
+                <div className="text-muted-foreground mt-0.5 text-[11px]">
+                  {[probe.uploader, fmtDuration(probe.duration)].filter(Boolean).join(' · ') ||
+                    'Ready to download'}
+                </div>
               </div>
+              <Select value={cookiesBrowser} onValueChange={handleCookieSourceChange}>
+                <SelectTrigger
+                  className="!h-7 w-auto min-w-28 text-[11px]"
+                  title="Cookie session source"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Auto cookies</SelectItem>
+                  <SelectItem value="firefox">Firefox</SelectItem>
+                  <SelectItem value="edge">Microsoft Edge</SelectItem>
+                  <SelectItem value="brave">Brave</SelectItem>
+                  <SelectItem value="chrome">Google Chrome</SelectItem>
+                  <SelectItem value="file">Cookies.txt file…</SelectItem>
+                  <SelectItem value="none">No cookies</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">

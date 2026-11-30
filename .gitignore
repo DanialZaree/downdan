@@ -44,3 +44,4 @@ next-env.d.ts
 *.db-wal
 
 .idea
+/src-tauri/binaries/yt-dlp-*

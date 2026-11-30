@@ -1,7 +1,6 @@
 'use client';
 
 import { invoke } from '@tauri-apps/api/core';
-import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
   ArrowDown,
   ArrowUp,
@@ -49,6 +48,8 @@ interface ActionButtonsProps {
   queueId?: string | null;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
+  menuOpen?: boolean;
+  onMenuOpenChange?: (open: boolean) => void;
 }
 
 export default function ActionButtons({
@@ -61,6 +62,8 @@ export default function ActionButtons({
   queueId,
   canMoveUp,
   canMoveDown,
+  menuOpen,
+  onMenuOpenChange,
 }: ActionButtonsProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [refreshOpen, setRefreshOpen] = useState(false);
@@ -93,9 +96,9 @@ export default function ActionButtons({
 
   const handleRevealInFolder = useCallback(async () => {
     try {
-      await revealItemInDir(filePath);
+      await invoke('reveal_download_file', { path: filePath });
     } catch (e) {
-      console.error('Failed to reveal in folder:', e);
+      toast.error('Could not open folder', { description: String(e) });
     }
   }, [filePath]);
 
@@ -243,7 +246,7 @@ export default function ActionButtons({
           </Button>
         ) : null}
 
-        <DropdownMenu>
+        <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
@@ -255,19 +258,19 @@ export default function ActionButtons({
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44 text-xs">
+          <DropdownMenuContent align="end" className="w-auto min-w-36 text-xs whitespace-nowrap">
             <DropdownMenuItem onClick={() => setDetailsOpen(true)}>
               <Info className="mr-2 h-3.5 w-3.5" />
-              Details & Checksum
+              Details
             </DropdownMenuItem>
             <DropdownMenuItem onClick={handleCopyUrl}>
               <Copy className="mr-2 h-3.5 w-3.5" />
-              Copy Download URL
+              Copy link
             </DropdownMenuItem>
             {canRefreshUrl && (
               <DropdownMenuItem onClick={() => setRefreshOpen(true)}>
                 <Link2 className="mr-2 h-3.5 w-3.5" />
-                Refresh Expired URL
+                Update link
               </DropdownMenuItem>
             )}
             {canRedownload && (
@@ -284,7 +287,7 @@ export default function ActionButtons({
                   className="text-red-400 focus:text-red-300"
                 >
                   <Trash2 className="mr-2 h-3.5 w-3.5" />
-                  Remove
+                  Delete
                 </DropdownMenuItem>
               </>
             )}

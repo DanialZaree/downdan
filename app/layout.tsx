@@ -43,23 +43,21 @@ export default function RootLayout({
           themes={['light', 'dark']}
         >
           <DownloadProvider>
-            <div className="h-screen overflow-hidden">
-              <div className="h-full">
-                <div
-                  className="fixed top-0 left-0 z-50 h-6 w-full bg-transparent"
-                  data-tauri-drag-region
-                />
-                <SidebarProvider className="h-screen w-screen">
-                  <AppSidebar />
+            <div className="h-screen w-screen overflow-hidden">
+              <div
+                className="fixed top-0 left-0 z-50 h-7 w-full bg-transparent"
+                data-tauri-drag-region
+              />
+              <SidebarProvider className="flex h-screen w-screen overflow-hidden">
+                <AppSidebar />
 
-                  <div className="flex h-screen w-full flex-col py-2 pr-2">
-                    <div className="bg-background border-border relative h-full w-full overflow-x-hidden overflow-y-auto rounded-xl border">
-                      {children}
-                      <Toaster />
-                    </div>
+                <main className="flex h-screen min-w-0 flex-1 flex-col py-2 pr-2.5">
+                  <div className="bg-background border-border relative flex h-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-xl border">
+                    {children}
+                    <Toaster />
                   </div>
-                </SidebarProvider>
-              </div>
+                </main>
+              </SidebarProvider>
             </div>
           </DownloadProvider>
         </ThemeProvider>

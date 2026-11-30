@@ -2,17 +2,10 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Check, Gauge, Power } from 'lucide-react';
+import { Power } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import {
   Select,
   SelectContent,
@@ -38,12 +31,9 @@ function fmtSpeedKB(kbps: number): string {
   return `${Math.round(kbps)} KB/s`;
 }
 
-const SPEED_PRESETS_MB = [1, 2, 5, 10, 25];
-
 export function StatusFooter() {
   const { downloads } = useDownloads();
   const [settings, setSettings] = useState<AppSettings>(getAppSettings);
-  const [limitInputMb, setLimitInputMb] = useState('2');
   const [totalSpeedKB, setTotalSpeedKB] = useState(0);
 
   const speedsRef = useRef<Map<number, number>>(new Map());
@@ -52,10 +42,7 @@ export function StatusFooter() {
 
   useEffect(() => {
     const refresh = () => {
-      const s = getAppSettings();
-      setSettings(s);
-      const mb = Math.max(0.1, (s.savedSpeedLimitKbps || 2048) / 1024);
-      setLimitInputMb(mb % 1 === 0 ? String(mb) : mb.toFixed(1));
+      setSettings(getAppSettings());
     };
     refresh();
     return subscribeAppSettings(refresh);
@@ -179,23 +166,6 @@ export function StatusFooter() {
     void syncSettingsToBridge(next);
   };
 
-  const applySpeedCapMb = (mb: number | null) => {
-    if (mb === null || mb <= 0) {
-      applySettingsPatch({ speedLimitEnabled: false });
-      toast.info('Speed limit set to Unlimited');
-      return;
-    }
-    const kbps = Math.max(64, Math.round(mb * 1024));
-    applySettingsPatch({
-      savedSpeedLimitKbps: kbps,
-      speedLimitEnabled: true,
-    });
-    toast.info(`Speed limit set to ${mb % 1 === 0 ? mb : mb.toFixed(1)} MB/s`);
-  };
-
-  const limitMbNum = (settings.savedSpeedLimitKbps || 2048) / 1024;
-  const limitMbLabel = limitMbNum % 1 === 0 ? String(limitMbNum) : limitMbNum.toFixed(1);
-
   return (
     <footer className="border-border bg-background/95 sticky bottom-0 z-20 flex h-9 shrink-0 items-center justify-between gap-3 border-t px-6 text-xs backdrop-blur-sm">
       <div className="text-muted-foreground flex items-center gap-2 tabular-nums">
@@ -212,75 +182,7 @@ export function StatusFooter() {
       </div>
 
       <div className="flex items-center gap-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors outline-none ${
-                settings.speedLimitEnabled
-                  ? 'border-blue-500/40 bg-blue-500/15 text-blue-300'
-                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
-              }`}
-              title="Configure global speed limit"
-            >
-              <Gauge className="h-3 w-3" />
-              <span className="tabular-nums">
-                {settings.speedLimitEnabled ? `${limitMbLabel} MB/s` : 'Unlimited'}
-              </span>
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44 text-xs">
-            <DropdownMenuItem
-              onClick={() => applySpeedCapMb(null)}
-              className="flex items-center justify-between"
-            >
-              <span>Unlimited</span>
-              {!settings.speedLimitEnabled && <Check className="h-3.5 w-3.5" />}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {SPEED_PRESETS_MB.map((mb) => {
-              const isSelected = settings.speedLimitEnabled && Math.abs(limitMbNum - mb) < 0.05;
-              return (
-                <DropdownMenuItem
-                  key={mb}
-                  onClick={() => applySpeedCapMb(mb)}
-                  className="flex items-center justify-between tabular-nums"
-                >
-                  <span>{mb} MB/s</span>
-                  {isSelected && <Check className="h-3.5 w-3.5" />}
-                </DropdownMenuItem>
-              );
-            })}
-            <DropdownMenuSeparator />
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const mb = Number.parseFloat(limitInputMb);
-                if (Number.isFinite(mb) && mb > 0) applySpeedCapMb(mb);
-              }}
-              className="flex items-center gap-1.5 px-2 py-1"
-            >
-              <input
-                type="number"
-                step="0.5"
-                min="0.1"
-                value={limitInputMb}
-                onChange={(e) => setLimitInputMb(e.target.value)}
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.stopPropagation()}
-                className="bg-input border-border text-foreground h-6 w-16 rounded border px-1.5 text-right text-[11px] tabular-nums outline-none"
-              />
-              <button
-                type="submit"
-                className="bg-secondary text-foreground hover:bg-secondary/80 h-6 flex-1 rounded px-1.5 text-[11px] font-medium"
-              >
-                Apply MB/s
-              </button>
-            </form>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <div className="border-border flex items-center gap-1 border-l pl-2">
+        <div className="flex items-center gap-1">
           <Power className="text-muted-foreground h-3 w-3 shrink-0" />
           <span className="text-muted-foreground hidden text-[11px] sm:inline">When done</span>
           <Select

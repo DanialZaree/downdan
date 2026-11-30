@@ -103,6 +103,7 @@ fn register_url_protocol() {
 
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_icon(tauri::include_image!("icons/128x128.png"));
         let _ = window.set_skip_taskbar(false);
         let _ = window.show();
         let _ = window.unminimize();
@@ -139,11 +140,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
             _ => {}
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    } else {
-        builder = builder.icon(tauri::include_image!("icons/32x32.png"));
-    }
+    builder = builder.icon(tauri::include_image!("icons/32x32.png"));
 
     builder.build(app)?;
     Ok(())
@@ -193,6 +190,7 @@ pub async fn run() {
             command::pause_download,
             command::remove_download,
             command::open_download_file,
+            command::reveal_download_file,
             command::get_download_details,
             command::compute_file_checksum,
             command::set_global_speed_limit,
@@ -216,6 +214,12 @@ pub async fn run() {
         ])
         .setup(move |app| {
             let app_handle = app.app_handle().clone();
+
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_icon(tauri::include_image!("icons/128x128.png"));
+                let _ = window.set_resizable(true);
+                let _ = window.set_min_size(Some(tauri::LogicalSize::new(760.0, 500.0)));
+            }
 
             match setup_system_tray(app) {
                 Ok(()) => TRAY_AVAILABLE.store(true, Ordering::SeqCst),

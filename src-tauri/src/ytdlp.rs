@@ -44,6 +44,7 @@ pub struct VideoProbeInfo {
     pub duration: Option<f64>,
     pub thumbnail: Option<String>,
     pub webpage_url: String,
+    pub resolved_cookies_source: Option<String>,
     pub formats: Vec<VideoFormatOption>,
 }
 
@@ -58,7 +59,11 @@ static YTDLP_ACTIVE: Lazy<DashMap<i64, CancellationToken>> = Lazy::new(DashMap::
 pub fn find_ytdlp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
     if let Some(custom) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(custom);
-        if p.is_file() {
+        let valid_name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().starts_with("yt-dlp"));
+        if valid_name && p.is_file() {
             return Some(p);
         }
     }
@@ -71,14 +76,45 @@ pub fn find_ytdlp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
             if adjacent.is_file() {
                 return Some(adjacent);
             }
-            let sidecar_arch = if cfg!(windows) {
-                "yt-dlp-x86_64-pc-windows-msvc.exe"
-            } else {
-                "yt-dlp"
-            };
-            let sidecar = dir.join(sidecar_arch);
-            if sidecar.is_file() {
-                return Some(sidecar);
+            if cfg!(windows) {
+                let sidecar = dir.join("yt-dlp-x86_64-pc-windows-msvc.exe");
+                if sidecar.is_file() {
+                    return Some(sidecar);
+                }
+            } else if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("yt-dlp"))
+                    {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(cwd) = std::env::current_dir() {
+        for base in [cwd.join("binaries"), cwd.join("src-tauri").join("binaries")] {
+            if cfg!(windows) {
+                let dev_win = base.join("yt-dlp-x86_64-pc-windows-msvc.exe");
+                if dev_win.is_file() {
+                    return Some(dev_win);
+                }
+            }
+            if let Ok(entries) = std::fs::read_dir(&base) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("yt-dlp"))
+                    {
+                        return Some(p);
+                    }
+                }
             }
         }
     }
@@ -111,8 +147,7 @@ pub async fn check_status(custom_path: Option<String>) -> YtdlpStatusInfo {
             available: false,
             binary_path: None,
             version: None,
-            message: "yt-dlp not found. Install yt-dlp (winget install yt-dlp.yt-dlp) or pick its binary in Settings."
-                .to_string(),
+            message: "Bundled yt-dlp binary missing".to_string(),
         };
     };
 
@@ -135,46 +170,235 @@ pub async fn check_status(custom_path: Option<String>) -> YtdlpStatusInfo {
         available: true,
         binary_path: Some(binary.to_string_lossy().into_owned()),
         version,
-        message: "yt-dlp ready for video & playlist downloads".to_string(),
+        message: "Built-in yt-dlp ready".to_string(),
+    }
+}
+
+fn find_js_runtime_arg() -> Option<String> {
+    let candidates = if cfg!(windows) {
+        [
+            ("deno", "deno.exe"),
+            ("node", "node.exe"),
+            ("bun", "bun.exe"),
+        ]
+    } else {
+        [("deno", "deno"), ("node", "node"), ("bun", "bun")]
+    };
+    let path_var = std::env::var_os("PATH")?;
+    for (runtime, bin) in candidates {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.join(bin).is_file() {
+                return Some(runtime.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn has_ffmpeg() -> bool {
+    let bin_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join(bin_name).is_file() {
+                return true;
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.join(bin_name).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CookieArg {
+    None,
+    File(String),
+    Browser(String),
+}
+
+impl CookieArg {
+    fn apply(&self, cmd: &mut Command) {
+        match self {
+            CookieArg::None => {}
+            CookieArg::File(path) => {
+                cmd.args(["--cookies", path]);
+            }
+            CookieArg::Browser(browser) => {
+                cmd.args(["--cookies-from-browser", browser]);
+            }
+        }
+    }
+
+    fn to_spec(&self) -> String {
+        match self {
+            CookieArg::None => "none".to_string(),
+            CookieArg::File(p) => format!("file:{p}"),
+            CookieArg::Browser(b) => format!("browser:{b}"),
+        }
+    }
+
+    fn from_spec(spec: &str) -> Self {
+        if let Some(p) = spec.strip_prefix("file:") {
+            if Path::new(p).is_file() {
+                return CookieArg::File(p.to_string());
+            }
+        } else if let Some(b) = spec.strip_prefix("browser:") {
+            if !b.is_empty() {
+                return CookieArg::Browser(b.to_string());
+            }
+        }
+        CookieArg::None
+    }
+}
+
+fn write_extension_cookies_temp_file() -> Option<String> {
+    let raw = crate::bridge::get_extension_netscape_cookies();
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let temp_path = std::env::temp_dir().join("dandown_ext_cookies.txt");
+    std::fs::write(&temp_path, raw.as_bytes()).ok()?;
+    Some(temp_path.to_string_lossy().into_owned())
+}
+
+fn resolve_explicit_cookie_arg(
+    cookies_browser: Option<&str>,
+    cookies_file: Option<&str>,
+) -> CookieArg {
+    if let Some(f) = cookies_file.map(str::trim).filter(|s| !s.is_empty()) {
+        if Path::new(f).is_file() {
+            return CookieArg::File(f.to_string());
+        }
+    }
+    let browser = cookies_browser.map(str::trim).unwrap_or("auto");
+    match browser.to_ascii_lowercase().as_str() {
+        "" | "auto" => write_extension_cookies_temp_file()
+            .map(CookieArg::File)
+            .unwrap_or(CookieArg::None),
+        "none" | "file" => CookieArg::None,
+        other => CookieArg::Browser(other.to_string()),
+    }
+}
+
+fn format_probe_error(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("dpapi")
+        || lower.contains("could not copy chrome cookie database")
+        || lower.contains("permissionerror")
+    {
+        return "Could not read cookies while this browser is open on Windows (App-Bound Encryption). Close the browser briefly and click Retry, use Firefox, reload the danDown browser extension, or select a cookies.txt file below."
+            .to_string();
+    }
+    if lower.contains("sign in to confirm") || lower.contains("not a bot") || lower.contains("login_required") {
+        return "YouTube requires a signed-in session for this video. Select a signed-in browser below (Firefox works while open; close Chrome/Edge briefly on Windows), reload the danDown browser extension on YouTube, or pick a cookies.txt file."
+            .to_string();
+    }
+    if raw.trim().is_empty() {
+        "yt-dlp failed to inspect video URL".to_string()
+    } else {
+        raw.trim().to_string()
     }
 }
 
 pub async fn probe_formats(
     url: String,
     custom_path: Option<String>,
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 ) -> Result<VideoProbeInfo, String> {
     let binary = find_ytdlp_binary(custom_path.as_deref())
-        .ok_or_else(|| "yt-dlp binary not found. Install yt-dlp or set its path in Settings.".to_string())?;
+        .ok_or_else(|| "Bundled yt-dlp binary not found.".to_string())?;
 
-    let mut cmd = Command::new(&binary);
-    cmd.args([
-        "--dump-single-json",
-        "--no-playlist",
-        "--no-warnings",
-        "--skip-download",
-        url.trim(),
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-    configure_no_window(&mut cmd);
+    let js_runtime = find_js_runtime_arg();
 
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| format!("Failed to run yt-dlp: {e}"))?;
+    let candidates: Vec<CookieArg> = if let Some(f) = cookies_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && Path::new(s).is_file())
+    {
+        vec![CookieArg::File(f.to_string())]
+    } else {
+        let mode = cookies_browser
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("auto")
+            .to_ascii_lowercase();
+        match mode.as_str() {
+            "" | "auto" => {
+                let mut list = Vec::new();
+                if let Some(ext_path) = write_extension_cookies_temp_file() {
+                    list.push(CookieArg::File(ext_path));
+                }
+                list.push(CookieArg::None);
+                for b in ["firefox", "edge", "brave", "chrome"] {
+                    list.push(CookieArg::Browser(b.to_string()));
+                }
+                list
+            }
+            "none" | "file" => vec![CookieArg::None],
+            specific => vec![CookieArg::Browser(specific.to_string())],
+        }
+    };
 
-    if !output.status.success() {
+    let mut chosen_cookie = CookieArg::None;
+    let mut parsed_json: Option<Value> = None;
+    let mut last_err = String::new();
+
+    for candidate in &candidates {
+        let mut cmd = Command::new(&binary);
+        cmd.args([
+            "--encoding",
+            "utf-8",
+            "--dump-single-json",
+            "--no-playlist",
+            "--no-warnings",
+            "--skip-download",
+        ]);
+        if let Some(rt) = &js_runtime {
+            cmd.args(["--js-runtimes", rt]);
+        }
+        candidate.apply(&mut cmd);
+        cmd.arg(url.trim())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        configure_no_window(&mut cmd);
+
+        let output = cmd
+            .output()
+            .await
+            .map_err(|e| format!("Failed to run yt-dlp: {e}"))?;
+
+        if output.status.success() {
+            let json: Value = serde_json::from_slice(&output.stdout)
+                .map_err(|e| format!("Failed to parse yt-dlp metadata: {e}"))?;
+            parsed_json = Some(json);
+            chosen_cookie = candidate.clone();
+            break;
+        }
+
         let err_txt = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if err_txt.is_empty() {
-            "yt-dlp failed to inspect video URL".to_string()
-        } else {
-            err_txt
-        });
+        let lower = err_txt.to_ascii_lowercase();
+        last_err = err_txt;
+
+        let is_auth_challenge = lower.contains("sign in to confirm")
+            || lower.contains("login_required")
+            || lower.contains("cookies")
+            || lower.contains("not a bot");
+
+        if !is_auth_challenge {
+            break;
+        }
     }
 
-    let json: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("Failed to parse yt-dlp metadata: {e}"))?;
+    let Some(json) = parsed_json else {
+        return Err(format_probe_error(&last_err));
+    };
 
     let title = json
         .get("title")
@@ -202,7 +426,9 @@ pub async fn probe_formats(
         .unwrap_or(url.trim())
         .to_string();
 
-    let mut height_sizes: BTreeMap<u64, u64> = BTreeMap::new();
+    let ffmpeg_ok = has_ffmpeg();
+    let mut video_only_heights: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut muxed_heights: BTreeMap<u64, u64> = BTreeMap::new();
     let mut best_audio_size: Option<u64> = None;
 
     if let Some(arr) = json.get("formats").and_then(Value::as_array) {
@@ -232,7 +458,12 @@ pub async fn probe_formats(
                         _ => 0,
                     };
                     if tier > 0 {
-                        let cur = height_sizes.entry(tier).or_insert(0);
+                        let target_map = if acodec != "none" {
+                            &mut muxed_heights
+                        } else {
+                            &mut video_only_heights
+                        };
+                        let cur = target_map.entry(tier).or_insert(0);
                         if let Some(sz) = size {
                             *cur = (*cur).max(sz);
                         }
@@ -242,16 +473,39 @@ pub async fn probe_formats(
         }
     }
 
-    let mut formats = vec![VideoFormatOption {
-        format_id: "bestvideo+bestaudio/best".to_string(),
-        label: "Best Available (Auto)".to_string(),
-        ext: "mp4".to_string(),
-        filesize: None,
-        is_audio_only: false,
-    }];
+    let mut formats = if ffmpeg_ok {
+        vec![VideoFormatOption {
+            format_id: "bestvideo+bestaudio/best".to_string(),
+            label: "Best Available (Auto)".to_string(),
+            ext: "mp4".to_string(),
+            filesize: None,
+            is_audio_only: false,
+        }]
+    } else {
+        vec![VideoFormatOption {
+            format_id: "best[ext=mp4]/best".to_string(),
+            label: "Best Available (MP4)".to_string(),
+            ext: "mp4".to_string(),
+            filesize: None,
+            is_audio_only: false,
+        }]
+    };
 
     let audio_pad = best_audio_size.unwrap_or(0);
-    for (height, video_sz) in height_sizes.into_iter().rev() {
+    let heights_to_emit = if ffmpeg_ok {
+        let mut combined = muxed_heights.clone();
+        for (h, sz) in video_only_heights {
+            let cur = combined.entry(h).or_insert(0);
+            *cur = (*cur).max(sz);
+        }
+        combined
+    } else if !muxed_heights.is_empty() {
+        muxed_heights
+    } else {
+        video_only_heights
+    };
+
+    for (height, video_sz) in heights_to_emit.into_iter().rev() {
         let label = match height {
             2160 => "2160p (4K UHD)".to_string(),
             1440 => "1440p (2K QHD)".to_string(),
@@ -261,9 +515,19 @@ pub async fn probe_formats(
             360 => "360p (Low)".to_string(),
             other => format!("{other}p"),
         };
-        let estimated = (video_sz > 0).then_some(video_sz.saturating_add(audio_pad));
+        let (format_id, estimated) = if ffmpeg_ok {
+            (
+                format!("bestvideo[height<={height}]+bestaudio/best[height<={height}]"),
+                (video_sz > 0).then_some(video_sz.saturating_add(audio_pad)),
+            )
+        } else {
+            (
+                format!("best[height<={height}][ext=mp4]/best[height<={height}]/best"),
+                (video_sz > 0).then_some(video_sz),
+            )
+        };
         formats.push(VideoFormatOption {
-            format_id: format!("bestvideo[height<={height}]+bestaudio/best[height<={height}]"),
+            format_id,
             label,
             ext: "mp4".to_string(),
             filesize: estimated,
@@ -272,7 +536,7 @@ pub async fn probe_formats(
     }
 
     formats.push(VideoFormatOption {
-        format_id: "bestaudio/best".to_string(),
+        format_id: "bestaudio[ext=m4a]/bestaudio/best".to_string(),
         label: "Audio Only (Best)".to_string(),
         ext: "m4a".to_string(),
         filesize: best_audio_size,
@@ -285,6 +549,10 @@ pub async fn probe_formats(
         duration,
         thumbnail,
         webpage_url,
+        resolved_cookies_source: match chosen_cookie {
+            CookieArg::None => None,
+            other => Some(other.to_spec()),
+        },
         formats,
     })
 }
@@ -397,13 +665,36 @@ pub async fn resume_ytdlp_download(download_id: i64) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     let binary = find_ytdlp_binary(None)
-        .ok_or_else(|| "yt-dlp binary not found".to_string())?;
+        .ok_or_else(|| "Bundled yt-dlp binary not found.".to_string())?;
+    let saved_meta = EngineRepository::get(download_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|(_, meta)| meta);
+    let default_fmt = if has_ffmpeg() {
+        "bestvideo+bestaudio/best"
+    } else {
+        "best[ext=mp4]/best"
+    };
+    let (format_id, cookie_arg) = match saved_meta {
+        Some(raw) => {
+            if let Some((fmt, spec)) = raw.split_once('\n') {
+                (fmt.to_string(), CookieArg::from_spec(spec))
+            } else if raw.is_empty() {
+                (default_fmt.to_string(), CookieArg::None)
+            } else {
+                (raw, CookieArg::None)
+            }
+        }
+        None => (default_fmt.to_string(), CookieArg::None),
+    };
     spawn_ytdlp_worker(
         download_id,
         binary,
         download.url,
-        "bestvideo+bestaudio/best".to_string(),
+        format_id,
         download.file_path,
+        cookie_arg,
     )
     .await
 }
@@ -414,9 +705,13 @@ pub async fn start_ytdlp_download(
     title: Option<String>,
     save_dir: Option<String>,
     custom_path: Option<String>,
+    cookies_browser: Option<String>,
+    cookies_file: Option<String>,
 ) -> Result<i64, String> {
     let binary = find_ytdlp_binary(custom_path.as_deref())
-        .ok_or_else(|| "yt-dlp binary not found. Install yt-dlp or set its path in Settings.".to_string())?;
+        .ok_or_else(|| "Bundled yt-dlp binary not found.".to_string())?;
+    let cookie_arg =
+        resolve_explicit_cookie_arg(cookies_browser.as_deref(), cookies_file.as_deref());
 
     let is_audio = format_id.starts_with("bestaudio");
     let ext = if is_audio { "m4a" } else { "mp4" };
@@ -470,11 +765,20 @@ pub async fn start_ytdlp_download(
                 .collect::<Vec<_>>()
                 .join(", ")
         })?;
-    EngineRepository::set(download_id, "ytdlp", Some(&format_id))
+    let persisted_meta = format!("{format_id}\n{}", cookie_arg.to_spec());
+    EngineRepository::set(download_id, "ytdlp", Some(&persisted_meta))
         .await
         .map_err(|e| e.to_string())?;
 
-    spawn_ytdlp_worker(download_id, binary, url.trim().to_string(), format_id, file_path).await?;
+    spawn_ytdlp_worker(
+        download_id,
+        binary,
+        url.trim().to_string(),
+        format_id,
+        file_path,
+        cookie_arg,
+    )
+    .await?;
     Ok(download_id)
 }
 
@@ -484,6 +788,7 @@ async fn spawn_ytdlp_worker(
     url: String,
     format_id: String,
     file_path: String,
+    cookie_arg: CookieArg,
 ) -> Result<(), String> {
     let token = CancellationToken::new();
     YTDLP_ACTIVE.insert(download_id, token.clone());
@@ -504,6 +809,8 @@ async fn spawn_ytdlp_worker(
     tokio::spawn(async move {
         let mut cmd = Command::new(&binary);
         cmd.args([
+            "--encoding",
+            "utf-8",
             "--newline",
             "--no-playlist",
             "--continue",
@@ -511,7 +818,11 @@ async fn spawn_ytdlp_worker(
             "-f",
             &format_id,
         ]);
-        if format_id.contains('+') {
+        if let Some(rt) = find_js_runtime_arg() {
+            cmd.args(["--js-runtimes", &rt]);
+        }
+        cookie_arg.apply(&mut cmd);
+        if format_id.contains('+') && has_ffmpeg() {
             cmd.args(["--merge-output-format", "mp4"]);
         }
         cmd.args(["-o", &file_path, &url])

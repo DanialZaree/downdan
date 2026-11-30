@@ -156,7 +156,7 @@ pub async fn start_sidecar(app: &AppHandle) -> Result<Arc<EngineState>, EngineEr
         "--max-connection-per-server=16".to_string(),
         "--split=16".to_string(),
         "--min-split-size=2M".to_string(),
-        "--max-concurrent-downloads=5".to_string(),
+        "--max-concurrent-downloads=16".to_string(),
         "--disk-cache=16M".to_string(),
         "--continue=true".to_string(),
         format!("--file-allocation={file_allocation}"),

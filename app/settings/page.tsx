@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
+import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { FolderOpen, Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -68,8 +68,8 @@ function SettingRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 px-4 py-3">
-      <div className="min-w-0 flex-1">
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5 sm:flex-nowrap">
+      <div className="min-w-0 flex-1 pr-2">
         <div className="text-foreground text-[13px] font-medium">{title}</div>
         {description && (
           <p className="text-muted-foreground mt-0.5 truncate text-xs" title={description}>
@@ -91,10 +91,10 @@ export default function SettingsPage() {
   const [checkingAria2, setCheckingAria2] = useState(false);
   const [ytdlpStatus, setYtdlpStatus] = useState<YtdlpStatusInfo | null>(null);
   const [checkingYtdlp, setCheckingYtdlp] = useState(false);
-  const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('5');
+  const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('16');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
 
-  const [currentVersion, setCurrentVersion] = useState('0.1.10');
+  const [currentVersion, setCurrentVersion] = useState('0.1.11');
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -151,12 +151,13 @@ export default function SettingsPage() {
   useEffect(() => {
     const loaded = getAppSettings();
     setSettings(loaded);
+    setGlobalMaxConcurrent(String(loaded.maxConcurrentDownloads || 16));
     if (loaded.speedLimitEnabled && loaded.savedSpeedLimitKbps > 0) {
       const mb = loaded.savedSpeedLimitKbps / 1024;
       setGlobalSpeedLimitMb(mb % 1 === 0 ? String(mb) : mb.toFixed(1));
     }
     refreshAria2Status(loaded.aria2Path);
-    refreshYtdlpStatus(loaded.ytdlpPath);
+    refreshYtdlpStatus('');
     syncDefaultsToBridge(loaded);
 
     getCurrentAppVersion()
@@ -288,7 +289,7 @@ export default function SettingsPage() {
       // Capability may be missing on older binaries; fall back to revealing in folder
     }
     try {
-      await revealItemInDir(matchedUpdateDownload.file_path);
+      await invoke('reveal_download_file', { path: matchedUpdateDownload.file_path });
       toast.info('Opened installer folder', {
         description: `Double-click ${matchedUpdateDownload.file_name} to install the update.`,
       });
@@ -349,26 +350,10 @@ export default function SettingsPage() {
     }
   };
 
-  const handleChooseYtdlpBinary = async () => {
-    try {
-      const selected = await open({
-        directory: false,
-        multiple: false,
-        title: 'Select yt-dlp Executable',
-      });
-      if (typeof selected === 'string') {
-        updateSettings({ ytdlpPath: selected });
-        refreshYtdlpStatus(selected);
-      }
-    } catch (err) {
-      console.error('Failed to pick yt-dlp executable:', err);
-    }
-  };
-
   const handleApplyGlobalAria2Options = async (concurrentRaw?: string, speedRaw?: string) => {
     const concurrentVal = concurrentRaw ?? globalMaxConcurrent;
     const speedVal = speedRaw ?? globalSpeedLimitMb;
-    const concurrent = Math.max(1, Math.min(16, Number.parseInt(concurrentVal, 10) || 5));
+    const concurrent = Math.max(1, Math.min(16, Number.parseInt(concurrentVal, 10) || 16));
     setGlobalMaxConcurrent(String(concurrent));
     const speedMb = Number.parseFloat(speedVal);
     const hasSpeedLimit = Number.isFinite(speedMb) && speedMb > 0;
@@ -376,6 +361,7 @@ export default function SettingsPage() {
     const limitValue = hasSpeedLimit ? `${kbps}K` : '0';
 
     updateSettings({
+      maxConcurrentDownloads: concurrent,
       speedLimitEnabled: hasSpeedLimit,
       ...(hasSpeedLimit ? { savedSpeedLimitKbps: kbps, globalSpeedLimitKbps: kbps } : {}),
     });
@@ -404,7 +390,7 @@ export default function SettingsPage() {
       matchedUpdateDownload.status === Status.Trying);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 px-6 py-5">
+    <div className="mx-auto w-full max-w-3xl min-w-0 space-y-6 px-6 py-6 sm:px-8">
       <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
 
       <section className="space-y-2">
@@ -685,17 +671,6 @@ export default function SettingsPage() {
               }}
             />
           </SettingRow>
-
-          <SettingRow
-            title="Clipboard auto-capture"
-            description="Pre-fill copied download or stream links when window focuses"
-          >
-            <Switch
-              id="clipboard-monitor"
-              checked={settings.clipboardMonitor}
-              onCheckedChange={(checked) => updateSettings({ clipboardMonitor: checked })}
-            />
-          </SettingRow>
         </div>
       </section>
 
@@ -849,44 +824,19 @@ export default function SettingsPage() {
 
         <div className="bg-card border-border divide-border divide-y rounded-xl border">
           <SettingRow
-            title="Custom yt-dlp path"
-            description={
-              settings.ytdlpPath
-                ? settings.ytdlpPath
-                : ytdlpStatus?.available
-                  ? 'Detected automatically on PATH'
-                  : ytdlpStatus?.message || 'Auto-detect on PATH'
-            }
+            title="Built-in video extractor"
+            description="Bundled yt-dlp engine for YouTube, Twitch, X, Instagram, TikTok, Vimeo, and HLS/DASH — no external download required"
           >
-            <Input
-              id="ytdlp-path"
-              value={settings.ytdlpPath}
-              onChange={(e) => updateSettings({ ytdlpPath: e.target.value })}
-              placeholder="Default (auto-detect)"
-              className="h-8 w-52 font-mono text-xs"
-            />
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 w-8 p-0"
-              onClick={handleChooseYtdlpBinary}
-              title="Browse yt-dlp binary"
-              aria-label="Browse yt-dlp binary"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0"
-              onClick={() => refreshYtdlpStatus(settings.ytdlpPath)}
+              className="h-8 gap-1.5 text-xs"
+              onClick={() => refreshYtdlpStatus('')}
               disabled={checkingYtdlp}
-              title="Re-check yt-dlp"
-              aria-label="Re-check yt-dlp"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${checkingYtdlp ? 'animate-spin' : ''}`} />
+              Verify
             </Button>
           </SettingRow>
         </div>
@@ -979,20 +929,22 @@ export default function SettingsPage() {
 
           <SettingRow
             title="Minimum intercept size"
-            description="Ignore browser downloads smaller than this threshold"
+            description="Ignore smaller browser downloads (0 MB captures all sizes)"
           >
             <div className="relative flex items-center">
               <Input
                 id="ext-min-capture-mb"
                 type="number"
-                min={0.1}
+                min={0}
                 step={0.5}
                 value={settings.extMinCaptureMb}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const parsed = raw === '' ? 0 : Number.parseFloat(raw);
                   updateSettings({
-                    extMinCaptureMb: Math.max(0.1, Number.parseFloat(e.target.value) || 1),
-                  })
-                }
+                    extMinCaptureMb: Number.isFinite(parsed) ? Math.max(0, parsed) : 0,
+                  });
+                }}
                 className="h-8 w-28 pr-10 text-right text-xs tabular-nums"
               />
               <span className="text-muted-foreground pointer-events-none absolute right-2.5 text-[11px]">

@@ -150,6 +150,6 @@ impl Registry {
     }
 
     fn detect_max_concurrent_tasks() -> usize {
-        (num_cpus::get() * 12).max(64)
+        (num_cpus::get() * 32).max(320)
     }
 }

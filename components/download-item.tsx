@@ -1,6 +1,6 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useState } from 'react';
 
 import ActionButtons from './action-buttons';
 import { FileIcon } from './file-icon';
@@ -13,7 +13,6 @@ import type { DownloadType } from './types';
 function DownloadItem({
   download,
   selected = false,
-  selectionMode = false,
   onToggleSelect,
   queueId,
   canMoveUp,
@@ -27,6 +26,7 @@ function DownloadItem({
   canMoveUp?: boolean;
   canMoveDown?: boolean;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const isDone = download.status === Status.Completed;
   const sizeLabel =
     download.total_bytes > 0
@@ -35,10 +35,14 @@ function DownloadItem({
         ? `${(download.downloaded_bytes / (1024 * 1024)).toFixed(1)} MB`
         : 'Unknown size';
 
-  const showCheckbox = selectionMode || selected;
+  const showCheckbox = selected;
 
   return (
     <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenuOpen(true);
+      }}
       className={`group bg-card rounded-xl border px-4 py-3 transition-colors ${
         selected ? 'border-white/30 bg-white/[0.04]' : 'border-border hover:border-white/[0.12]'
       }`}
@@ -50,7 +54,7 @@ function DownloadItem({
               className={
                 showCheckbox
                   ? 'flex w-4 shrink-0 items-center opacity-100 transition-all duration-150'
-                  : '-mr-3 flex w-0 shrink-0 items-center overflow-hidden opacity-0 transition-all duration-150 group-focus-within:mr-0 group-focus-within:w-4 group-focus-within:opacity-100 group-hover:mr-0 group-hover:w-4 group-hover:opacity-100'
+                  : 'pointer-events-none -mr-3 flex w-0 shrink-0 items-center overflow-hidden opacity-0 transition-all duration-150 group-hover:pointer-events-auto group-hover:mr-0 group-hover:w-4 group-hover:opacity-100'
               }
             >
               <Checkbox
@@ -58,6 +62,7 @@ function DownloadItem({
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggleSelect(download.id, e.shiftKey);
+                  (e.currentTarget as HTMLButtonElement).blur();
                 }}
                 aria-label={`Select ${download.file_name}`}
               />
@@ -92,6 +97,8 @@ function DownloadItem({
           queueId={queueId}
           canMoveUp={canMoveUp}
           canMoveDown={canMoveDown}
+          menuOpen={menuOpen}
+          onMenuOpenChange={setMenuOpen}
         />
       </div>
 

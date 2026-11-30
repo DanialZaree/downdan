@@ -1,7 +1,6 @@
 'use client';
 
 import { invoke } from '@tauri-apps/api/core';
-import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { Check, Copy, ExternalLink, Folder, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -114,8 +113,8 @@ export function DownloadDetailsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-border bg-card max-w-xl">
-        <DialogHeader>
+      <DialogContent className="border-border bg-card overflow-hidden sm:max-w-xl">
+        <DialogHeader className="min-w-0">
           <DialogTitle className="truncate pr-6 text-sm font-semibold">{fileName}</DialogTitle>
           <DialogDescription className="text-muted-foreground text-xs">
             Transfer metadata, chunk allocation, and file checksum verification.
@@ -127,7 +126,7 @@ export function DownloadDetailsDialog({
             Loading transfer details…
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="w-full min-w-0 space-y-4 overflow-hidden">
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="bg-background border-border rounded-lg border px-3 py-2">
                 <div className="text-muted-foreground text-[11px]">Engine</div>
@@ -149,10 +148,10 @@ export function DownloadDetailsDialog({
               </div>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <div>
+            <div className="min-w-0 space-y-2 text-xs">
+              <div className="min-w-0">
                 <div className="text-muted-foreground mb-1 text-[11px]">Source URL</div>
-                <div className="bg-background border-border flex items-center gap-2 rounded-lg border px-2.5 py-1.5">
+                <div className="bg-background border-border flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5">
                   <span className="text-foreground min-w-0 flex-1 truncate font-mono text-[11px]">
                     {dl.url}
                   </span>
@@ -160,7 +159,7 @@ export function DownloadDetailsDialog({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-2 text-[11px]"
+                    className="h-6 shrink-0 px-2 text-[11px]"
                     onClick={() => copyValue('url', dl.url)}
                   >
                     {copiedField === 'url' ? (
@@ -172,9 +171,9 @@ export function DownloadDetailsDialog({
                 </div>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <div className="text-muted-foreground mb-1 text-[11px]">Save Path</div>
-                <div className="bg-background border-border flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5">
+                <div className="bg-background border-border flex min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5">
                   <span
                     className="text-foreground min-w-0 flex-1 truncate font-mono text-[11px]"
                     title={dl.file_path}
@@ -187,7 +186,7 @@ export function DownloadDetailsDialog({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-6 px-2 text-[11px]"
+                        className="h-6 shrink-0 px-2 text-[11px]"
                         title="Open file"
                         onClick={() => {
                           void invoke('open_download_file', { path: dl.file_path }).catch((e) =>
@@ -201,10 +200,12 @@ export function DownloadDetailsDialog({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-6 px-2 text-[11px]"
+                        className="h-6 shrink-0 px-2 text-[11px]"
                         title="Show in folder"
                         onClick={() => {
-                          void revealItemInDir(dl.file_path).catch(() => {});
+                          void invoke('reveal_download_file', { path: dl.file_path }).catch((e) =>
+                            toast.error('Could not open folder', { description: String(e) }),
+                          );
                         }}
                       >
                         <Folder className="h-3 w-3" />
@@ -219,7 +220,9 @@ export function DownloadDetailsDialog({
               <div>
                 <div className="text-muted-foreground mb-1.5 flex items-center justify-between text-[11px]">
                   <span>Segment Map</span>
-                  <span className="tabular-nums">{details.chunks.length} segments</span>
+                  <span className="tabular-nums">
+                    {details.chunks.length} {details.chunks.length === 1 ? 'segment' : 'segments'}
+                  </span>
                 </div>
                 <div className="bg-background border-border flex h-2.5 gap-0.5 overflow-hidden rounded-full border p-0.5">
                   {details.chunks.map((c) => {

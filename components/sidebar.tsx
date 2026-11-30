@@ -137,9 +137,9 @@ export default function AppSidebar() {
   };
 
   return (
-    <Sidebar className="border-none">
+    <Sidebar collapsible="none" className="w-52 shrink-0 border-none select-none">
       <SidebarContent className="flex flex-col px-2">
-        <SidebarGroup className="pt-3 pb-1">
+        <SidebarGroup className="pt-7 pb-1">
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -153,39 +153,9 @@ export default function AppSidebar() {
                   }
                   className="h-[34px] w-full justify-between rounded-lg px-2.5 text-[13px]"
                 >
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <FileIcon className="h-4 w-4 shrink-0" />
-                    <span className="truncate font-medium">All Downloads</span>
-
-                    {isFiltered && (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          goHomeThen(() => {
-                            setSelectedMimeType(null);
-                            setSelectedQueueId(null);
-                          });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            goHomeThen(() => {
-                              setSelectedMimeType(null);
-                              setSelectedQueueId(null);
-                            });
-                          }
-                        }}
-                        className="text-muted-foreground hover:text-foreground ml-1 inline-flex items-center gap-1 text-xs"
-                        title="Clear filter"
-                        aria-label="Clear filter"
-                      >
-                        <X className="h-3 w-3" aria-hidden="true" />
-                        Clear
-                      </span>
-                    )}
+                    <span className="truncate leading-none font-medium">All Downloads</span>
                   </div>
 
                   <span className="text-muted-foreground ml-2 text-xs tabular-nums">{total}</span>
@@ -196,12 +166,14 @@ export default function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup className="py-1">
-          <div className="flex items-center justify-between px-2.5 py-1">
-            <span className="text-muted-foreground/80 text-[11px] font-medium">Queues</span>
+          <div className="flex items-center justify-between px-2.5 py-1.5">
+            <span className="text-muted-foreground/80 text-[11px] font-medium tracking-wide uppercase">
+              Queues
+            </span>
             <button
               type="button"
               onClick={() => setCreatingQueue((prev) => !prev)}
-              className="text-muted-foreground hover:text-foreground inline-flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-white/[0.06]"
+              className="text-muted-foreground hover:text-foreground -mr-[7px] inline-flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-white/[0.06]"
               title="Create new queue"
               aria-label="Create new queue"
             >
@@ -246,12 +218,14 @@ export default function AppSidebar() {
                       }
                       className="group h-[34px] w-full justify-between rounded-lg px-2.5 text-[13px]"
                     >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <Layers className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{queue.name}</span>
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <Layers className="h-4 w-4 shrink-0" />
+                        <span className="truncate leading-none font-medium">{queue.name}</span>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-muted-foreground text-xs tabular-nums">{count}</span>
+                      <div className="ml-2 flex w-5 shrink-0 items-center justify-end">
+                        <span className="text-muted-foreground text-xs tabular-nums group-hover:hidden">
+                          {count}
+                        </span>
                         <span
                           role="button"
                           tabIndex={0}
@@ -268,7 +242,7 @@ export default function AppSidebar() {
                               if (selectedQueueId === queue.id) setSelectedQueueId(null);
                             }
                           }}
-                          className="text-muted-foreground hover:text-foreground hidden h-4 w-4 items-center justify-center rounded group-hover:inline-flex hover:bg-white/[0.08]"
+                          className="text-muted-foreground hover:text-foreground -mr-1 hidden h-4 w-4 items-center justify-center rounded group-hover:inline-flex hover:bg-white/[0.08]"
                           title="Delete queue"
                           aria-label={`Delete ${queue.name}`}
                         >
@@ -285,7 +259,7 @@ export default function AppSidebar() {
 
         {!!total && (
           <SidebarGroup className="py-1">
-            <SidebarGroupLabel className="text-muted-foreground/80 px-2.5 text-[11px] font-medium">
+            <SidebarGroupLabel className="text-muted-foreground/80 px-2.5 text-[11px] font-medium tracking-wide uppercase">
               File Types
             </SidebarGroupLabel>
             <SidebarGroupContent>

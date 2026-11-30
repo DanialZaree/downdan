@@ -4,10 +4,14 @@ export type DuplicatePolicy = 'rename' | 'overwrite' | 'skip';
 export type PostDownloadAction = 'none' | 'notify' | 'quit' | 'sleep' | 'shutdown';
 
 export interface AppSettings {
+  schemaVersion: number;
   preset: BuilderPreset;
   defaultEngine: DownloadEngine;
   aria2Path: string;
   ytdlpPath: string;
+  ytdlpCookiesBrowser: string;
+  ytdlpCookiesFile: string;
+  maxConcurrentDownloads: number;
   chunkCount: number;
   maxRetries: number;
   backoffFactor: number;
@@ -61,10 +65,14 @@ export const PRESET_CONFIGS: Record<
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
+  schemaVersion: 2,
   preset: 'default',
   defaultEngine: 'aria2',
   aria2Path: '',
   ytdlpPath: '',
+  ytdlpCookiesBrowser: 'auto',
+  ytdlpCookiesFile: '',
+  maxConcurrentDownloads: 16,
   ...PRESET_CONFIGS.default,
   defaultDownloadDir: '',
   autoCategorizeFolders: false,
@@ -73,13 +81,13 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   speedLimitEnabled: false,
   savedSpeedLimitKbps: 2048,
   postDownloadAction: 'notify',
-  clipboardMonitor: true,
+  clipboardMonitor: false,
   autoCheckUpdates: true,
   extAutoIntercept: true,
   extShowPopup: true,
   extFloatingButton: true,
   extSelectionPill: true,
-  extMinCaptureMb: 1,
+  extMinCaptureMb: 0,
   extIgnoredDomains: '',
   extIgnoredExts: '',
 };
@@ -97,11 +105,31 @@ export function getAppSettings(): AppSettings {
       return DEFAULT_APP_SETTINGS;
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
+    const merged: AppSettings = {
       ...DEFAULT_APP_SETTINGS,
       ...parsed,
       chunkCount: Math.min(16, Math.max(1, Number(parsed.chunkCount ?? 8))),
+      maxConcurrentDownloads: Math.min(
+        16,
+        Math.max(1, Number(parsed.maxConcurrentDownloads ?? 16)),
+      ),
+      extMinCaptureMb: Math.max(
+        0,
+        Number.isFinite(Number(parsed.extMinCaptureMb)) ? Number(parsed.extMinCaptureMb) : 0,
+      ),
     };
+
+    if (parsed.schemaVersion === undefined || parsed.schemaVersion < 2) {
+      merged.schemaVersion = 2;
+      merged.maxConcurrentDownloads = 16;
+      merged.extMinCaptureMb = 0;
+      if (merged.ytdlpPath && !merged.ytdlpPath.toLowerCase().includes('yt-dlp')) {
+        merged.ytdlpPath = '';
+      }
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    }
+
+    return merged;
   } catch {
     return DEFAULT_APP_SETTINGS;
   }
@@ -258,6 +286,11 @@ export async function syncSettingsToBridge(settings: AppSettings): Promise<void>
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('set_global_speed_limit', { limitKbps: effectiveSpeedLimitKbps });
+      await invoke('engine_change_global_option', {
+        options: {
+          'max-concurrent-downloads': String(settings.maxConcurrentDownloads || 16),
+        },
+      }).catch(() => {});
     } catch {
       // ignore outside tauri
     }

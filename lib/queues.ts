@@ -52,7 +52,7 @@ function readStoredQueues(): DownloadQueue[] {
         downloadIds: Array.isArray(q.downloadIds)
           ? q.downloadIds.filter((id: unknown) => typeof id === 'number')
           : [],
-        maxConcurrent: Math.max(1, Math.min(16, Number(q.maxConcurrent) || 2)),
+        maxConcurrent: Math.max(1, Math.min(16, Number(q.maxConcurrent) || 16)),
         running: Boolean(q.running),
         scheduleEnabled: Boolean(q.scheduleEnabled),
         startTime: typeof q.startTime === 'string' && q.startTime ? q.startTime : '02:00',
@@ -92,7 +92,7 @@ export function createQueue(name: string): DownloadQueue {
     name: trimmed,
     createdAt: Date.now(),
     downloadIds: [],
-    maxConcurrent: 2,
+    maxConcurrent: 16,
     running: false,
     scheduleEnabled: false,
     startTime: '02:00',

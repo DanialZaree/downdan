@@ -3,19 +3,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import { DownloadIcon, FileUp, Film, Link2, ListPlus, SlidersHorizontal, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { DownloadIcon, FileUp, Film, Link2, ListPlus, SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  extractUrlsFromText,
-  getAppSettings,
-  isSupportedVideoSiteUrl,
-  looksLikeDownloadableUrl,
-} from '@/lib/app-settings';
+import { extractUrlsFromText, getAppSettings, isSupportedVideoSiteUrl } from '@/lib/app-settings';
 import { assignDownloadsToQueue } from '@/lib/queues';
 import { cn } from '@/lib/utils';
 import { urlFormSchema } from '@/lib/validation';
@@ -37,11 +32,6 @@ interface DownloadBarProps {
   selectedQueueId?: string | null;
 }
 
-interface BatchResult {
-  added: number;
-  failed: string[];
-}
-
 type UrlFormData = z.infer<typeof urlFormSchema>;
 
 export default function DownloadBar({
@@ -56,8 +46,6 @@ export default function DownloadBar({
   const [batchInitialText, setBatchInitialText] = useState<string | undefined>(undefined);
   const [videoDialogOpen, setVideoDialogOpen] = useState(false);
   const [videoProbeUrl, setVideoProbeUrl] = useState('');
-  const [clipboardBatch, setClipboardBatch] = useState<string[]>([]);
-  const lastCapturedClipboard = useRef<string>('');
 
   const form = useForm<UrlFormData>({
     resolver: zodResolver(urlFormSchema),
@@ -70,94 +58,6 @@ export default function DownloadBar({
       form.setValue('url', url, { shouldValidate: false });
     }
   }, [form, url]);
-
-  const queueUrlBatch = useCallback(
-    async (urls: string[]) => {
-      if (urls.length === 0) return;
-      const defaults = getAppSettings();
-      setIsLoading(true);
-      try {
-        const beforeList = selectedQueueId
-          ? await invoke<DownloadType[]>('get_download_list').catch(() => [])
-          : [];
-        const beforeIds = new Set(beforeList.map((d) => d.id));
-
-        const result = await invoke<BatchResult>('add_batch_downloads', {
-          urls,
-          options: {
-            chunk_count: defaults.chunkCount,
-            max_retries: defaults.maxRetries,
-            backoff_factor: defaults.backoffFactor,
-            timeout_secs: defaults.timeoutSecs,
-            engine: defaults.defaultEngine,
-            aria2_path: defaults.aria2Path || undefined,
-            ...(defaults.defaultDownloadDir ? { file_path: defaults.defaultDownloadDir } : {}),
-          },
-        });
-        if (selectedQueueId) {
-          const afterList = await invoke<DownloadType[]>('get_download_list').catch(() => []);
-          const newIds = afterList.filter((d) => !beforeIds.has(d.id)).map((d) => d.id);
-          if (newIds.length > 0) assignDownloadsToQueue(selectedQueueId, newIds);
-        }
-        if (result.added > 0) {
-          toast.success(`Queued ${result.added} download${result.added === 1 ? '' : 's'}`);
-        }
-        if (result.failed.length > 0) {
-          toast.error(`${result.failed.length} URL(s) failed`, {
-            description: result.failed[0],
-          });
-        }
-      } catch (err) {
-        toast.error('Batch download failed', { description: String(err) });
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [selectedQueueId],
-  );
-
-  useEffect(() => {
-    const checkClipboard = async () => {
-      const settings = getAppSettings();
-      if (!settings.clipboardMonitor) {
-        return;
-      }
-      try {
-        const clip = (await navigator.clipboard.readText())?.trim();
-        if (!clip || clip === lastCapturedClipboard.current) {
-          return;
-        }
-        const multiUrls = extractUrlsFromText(clip);
-        if (multiUrls.length >= 2) {
-          lastCapturedClipboard.current = clip;
-          setClipboardBatch(multiUrls);
-          return;
-        }
-        if (
-          multiUrls.length === 1 &&
-          !form.getValues('url').trim() &&
-          looksLikeDownloadableUrl(multiUrls[0])
-        ) {
-          lastCapturedClipboard.current = clip;
-          setClipboardBatch([]);
-          setUrl(multiUrls[0]);
-          form.setValue('url', multiUrls[0], { shouldValidate: true });
-          toast.info('Download link detected from clipboard');
-        }
-      } catch {
-        // Clipboard permission unavailable when unfocused; ignore quietly.
-      }
-    };
-
-    window.addEventListener('focus', checkClipboard);
-    const poll = setInterval(() => {
-      if (document.hasFocus()) void checkClipboard();
-    }, 3000);
-    return () => {
-      window.removeEventListener('focus', checkClipboard);
-      clearInterval(poll);
-    };
-  }, [form, setUrl]);
 
   useEffect(() => {
     const handleGlobalPaste = (ev: ClipboardEvent) => {
@@ -175,7 +75,6 @@ export default function DownloadBar({
       const urls = extractUrlsFromText(plain, html);
       if (urls.length >= 2) {
         ev.preventDefault();
-        setClipboardBatch([]);
         setBatchInitialText(urls.join('\n'));
         setBatchOpen(true);
       } else if (urls.length === 1) {
@@ -294,7 +193,6 @@ export default function DownloadBar({
       ev.preventDefault();
       form.setValue('url', '');
       setUrl('');
-      setClipboardBatch([]);
       setBatchInitialText(urls.join('\n'));
       setBatchOpen(true);
     } else if (urls.length === 1 && pasted !== urls[0]) {
@@ -305,6 +203,26 @@ export default function DownloadBar({
         toast.info('Extracted link from pasted text');
       }
     }
+  };
+
+  const triggerUrlSubmit = () => {
+    void form.handleSubmit(handleSubmit, (errors) => {
+      const embedded = extractUrlsFromText(form.getValues('url'));
+      if (embedded.length >= 2) {
+        form.setValue('url', '');
+        setUrl('');
+        setBatchInitialText(embedded.join('\n'));
+        setBatchOpen(true);
+        return;
+      }
+      if (embedded.length === 1) {
+        void handleSubmit({ url: embedded[0] });
+        return;
+      }
+      if (errors.url?.message) {
+        toast.error(errors.url.message);
+      }
+    })();
   };
 
   return (
@@ -339,26 +257,7 @@ export default function DownloadBar({
         <Link2 className="text-muted-foreground h-4 w-4 shrink-0" />
 
         <Form {...form}>
-          <form
-            className="flex min-w-0 flex-1 items-center gap-1.5"
-            onSubmit={form.handleSubmit(handleSubmit, (errors) => {
-              const embedded = extractUrlsFromText(form.getValues('url'));
-              if (embedded.length >= 2) {
-                form.setValue('url', '');
-                setUrl('');
-                setBatchInitialText(embedded.join('\n'));
-                setBatchOpen(true);
-                return;
-              }
-              if (embedded.length === 1) {
-                void handleSubmit({ url: embedded[0] });
-                return;
-              }
-              if (errors.url?.message) {
-                toast.error(errors.url.message);
-              }
-            })}
-          >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <FormField
               control={form.control}
               name="url"
@@ -366,11 +265,23 @@ export default function DownloadBar({
                 <FormItem className="min-w-0 flex-1">
                   <FormControl>
                     <Input
+                      ref={field.ref}
+                      name="dd_link_input_nourl"
+                      type="text"
                       inputMode="url"
+                      autoComplete="off"
+                      aria-autocomplete="none"
                       placeholder="Paste URL or Ctrl+V a list of links…"
-                      {...field}
+                      value={field.value}
+                      onBlur={field.onBlur}
                       onChange={handleUrlFieldChange}
                       onPaste={handleInputPaste}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          triggerUrlSubmit();
+                        }
+                      }}
                       className="placeholder:text-muted-foreground/75 h-9 w-full border-none !bg-transparent px-1.5 text-[13px] shadow-none focus-visible:ring-0"
                     />
                   </FormControl>
@@ -395,9 +306,10 @@ export default function DownloadBar({
             )}
             {hasUrl && (
               <Button
-                type="submit"
+                type="button"
                 size="sm"
                 disabled={isLoading}
+                onClick={triggerUrlSubmit}
                 className="h-7 shrink-0 rounded-md px-2.5 text-xs font-medium"
                 title="Download now"
                 aria-label="Download now"
@@ -412,7 +324,7 @@ export default function DownloadBar({
                 )}
               </Button>
             )}
-          </form>
+          </div>
         </Form>
 
         <div className="bg-border mx-0.5 h-4 w-px shrink-0" />
@@ -455,54 +367,6 @@ export default function DownloadBar({
           </Button>
         </div>
       </div>
-
-      {clipboardBatch.length >= 2 && (
-        <div className="bg-card border-border mt-2 flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs">
-          <span className="text-muted-foreground tabular-nums">
-            <strong className="text-foreground font-medium">{clipboardBatch.length} links</strong>{' '}
-            detected in clipboard
-          </span>
-
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              className="h-6 rounded-md px-2.5 text-xs font-medium"
-              onClick={() => {
-                setBatchInitialText(clipboardBatch.join('\n'));
-                setClipboardBatch([]);
-                setBatchOpen(true);
-              }}
-            >
-              Review &amp; Download
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground hover:text-foreground h-6 px-2 text-xs"
-              onClick={() => {
-                const batch = clipboardBatch;
-                setClipboardBatch([]);
-                void queueUrlBatch(batch);
-              }}
-            >
-              Download all
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground hover:text-foreground h-6 w-6 p-0"
-              onClick={() => setClipboardBatch([])}
-              title="Dismiss"
-              aria-label="Dismiss detected links"
-            >
-              <X className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
-      )}
     </>
   );
 }

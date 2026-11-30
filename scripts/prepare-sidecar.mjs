@@ -26,14 +26,36 @@ function detectTargetTriple() {
 
 const triple = detectTargetTriple();
 const isWindows = triple.includes('windows');
-const outPath = path.join(binDir, `aria2c-${triple}${isWindows ? '.exe' : ''}`);
+const ariaOutPath = path.join(binDir, `aria2c-${triple}${isWindows ? '.exe' : ''}`);
+const ytdlpOutPath = path.join(binDir, `yt-dlp-${triple}${isWindows ? '.exe' : ''}`);
 
-if (fs.existsSync(outPath)) {
-  console.log(`Sidecar already present: ${outPath}`);
-  process.exit(0);
+function downloadFile(url, dest) {
+  const tmpDest = `${dest}.tmp`;
+  if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest);
+  try {
+    if (isWindows) {
+      try {
+        execSync(`curl.exe -fsSL --retry 3 -L "${url}" -o "${tmpDest}"`, { stdio: 'inherit' });
+      } catch {
+        execSync(
+          `powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '${url}' -OutFile '${tmpDest}' -UseBasicParsing"`,
+          { stdio: 'inherit' },
+        );
+      }
+    } else {
+      execSync(`curl -fsSL --retry 3 "${url}" -o "${tmpDest}"`, { stdio: 'inherit' });
+      fs.chmodSync(tmpDest, 0o755);
+    }
+    fs.renameSync(tmpDest, dest);
+  } catch (err) {
+    if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest);
+    throw err;
+  }
 }
 
-if (isWindows) {
+if (fs.existsSync(ariaOutPath)) {
+  console.log(`aria2c sidecar already present: ${ariaOutPath}`);
+} else if (isWindows) {
   const url =
     'https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip';
   console.log(`Downloading aria2c 1.37.0 for ${triple}...`);
@@ -45,10 +67,11 @@ if (isWindows) {
       `if (Test-Path $d) { Remove-Item -Recurse -Force $d }; ` +
       `Expand-Archive -Path $z -DestinationPath $d -Force; ` +
       `$exe = Get-ChildItem -Recurse -File -Path $d -Filter 'aria2c.exe' | Select-Object -First 1; ` +
-      `Copy-Item -Path $exe.FullName -Destination '${outPath}' -Force; ` +
+      `Copy-Item -Path $exe.FullName -Destination '${ariaOutPath}' -Force; ` +
       `Remove-Item -Force $z; Remove-Item -Recurse -Force $d"`,
     { stdio: 'inherit' },
   );
+  console.log(`Prepared aria2c sidecar binary: ${ariaOutPath}`);
 } else {
   const existing = execSync('command -v aria2c || true', { encoding: 'utf8' }).trim();
   if (!existing) {
@@ -56,8 +79,25 @@ if (isWindows) {
       `aria2c not found in PATH. Install it first (e.g. 'brew install aria2' or 'sudo apt/dnf install aria2'), then re-run.`,
     );
   }
-  fs.copyFileSync(existing, outPath);
-  fs.chmodSync(outPath, 0o755);
+  fs.copyFileSync(existing, ariaOutPath);
+  fs.chmodSync(ariaOutPath, 0o755);
+  console.log(`Prepared aria2c sidecar binary: ${ariaOutPath}`);
 }
 
-console.log(`Prepared sidecar binary: ${outPath}`);
+if (fs.existsSync(ytdlpOutPath)) {
+  console.log(`yt-dlp sidecar already present: ${ytdlpOutPath}`);
+} else {
+  const assetName = isWindows
+    ? triple.includes('aarch64')
+      ? 'yt-dlp_arm64.exe'
+      : 'yt-dlp.exe'
+    : triple.includes('apple-darwin')
+      ? 'yt-dlp_macos'
+      : triple.includes('aarch64')
+        ? 'yt-dlp_linux_aarch64'
+        : 'yt-dlp_linux';
+  const ytdlpUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${assetName}`;
+  console.log(`Downloading ${assetName} for ${triple}...`);
+  downloadFile(ytdlpUrl, ytdlpOutPath);
+  console.log(`Prepared yt-dlp sidecar binary: ${ytdlpOutPath}`);
+}
