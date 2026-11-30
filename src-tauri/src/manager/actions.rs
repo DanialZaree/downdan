@@ -73,35 +73,102 @@ pub fn cancel_scheduled_download(download_id: i64) -> bool {
     }
 }
 
+fn category_subfolder(file_name: &str) -> &'static str {
+    let ext = std::path::Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "exe" | "msi" | "dmg" | "pkg" | "deb" | "rpm" | "appimage" | "apk" => "Programs",
+        "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "iso" | "torrent" => "Archives",
+        "mp4" | "mkv" | "webm" | "mov" | "avi" | "flv" | "wmv" | "m4v" => "Video",
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "opus" => "Audio",
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "csv" | "epub" => {
+            "Documents"
+        }
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "ico" => "Images",
+        _ => "Other",
+    }
+}
+
 impl super::DownloadsManager {
+    pub async fn resolve_target_path_public(
+        requested_dir: &Option<String>,
+        file_name: &str,
+    ) -> Result<(String, String), String> {
+        Self::resolve_target_path(requested_dir, file_name).await
+    }
+
     async fn resolve_target_path(
         requested_dir: &Option<String>,
         file_name: &str,
     ) -> Result<(String, String), String> {
         use tauri::Manager;
-        let file_path = match requested_dir {
-            Some(path) if !path.trim().is_empty() => {
-                let cleaned = path
-                    .trim()
-                    .trim_matches('"')
-                    .trim_start_matches(r"\\?\");
-                let mut dir_buf = PathBuf::from(cleaned);
-                if !dir_buf.is_absolute() {
+        let defaults = crate::bridge::current_app_defaults();
+        let requested_clean = requested_dir
+            .as_deref()
+            .map(str::trim)
+            .map(|s| s.trim_matches('"').trim_start_matches(r"\\?\"))
+            .filter(|s| !s.is_empty());
+
+        let default_clean = defaults
+            .default_download_dir
+            .as_deref()
+            .map(str::trim)
+            .map(|s| s.trim_matches('"').trim_start_matches(r"\\?\"))
+            .filter(|s| !s.is_empty());
+
+        let effective_base = requested_clean.or(default_clean);
+        let using_default_location = requested_clean.is_none() || requested_clean == default_clean;
+
+        let mut dir_buf = match effective_base {
+            Some(path) => {
+                let mut buf = PathBuf::from(path);
+                if !buf.is_absolute() {
                     if let Ok(home) = Registry::get_state().app_handle.path().home_dir() {
-                        dir_buf = home.join(dir_buf);
+                        buf = home.join(buf);
                     }
                 }
-                tokio::fs::create_dir_all(&dir_buf)
-                    .await
-                    .map_err(|e| format!("Cannot create folder {}: {e}", dir_buf.display()))?;
-                dir_buf.push(file_name);
-                File::get_available_filename(&dir_buf.to_string_lossy()).await?
+                buf
             }
-            _ => {
-                let default_path = File::get_default_path(file_name).await?;
-                File::get_available_filename(&default_path).await?
+            None => {
+                let home = Registry::get_state()
+                    .app_handle
+                    .path()
+                    .home_dir()
+                    .map_err(|e| e.to_string())?;
+                home.join("Downloads").join("danDown")
             }
         };
+
+        if defaults.auto_categorize_folders && using_default_location {
+            dir_buf.push(category_subfolder(file_name));
+        }
+
+        tokio::fs::create_dir_all(&dir_buf)
+            .await
+            .map_err(|e| format!("Cannot create folder {}: {e}", dir_buf.display()))?;
+
+        dir_buf.push(file_name);
+        let candidate = dir_buf.to_string_lossy().into_owned();
+
+        let file_path = match defaults.duplicate_policy.as_str() {
+            "skip" => {
+                if tokio::fs::metadata(&dir_buf).await.is_ok() {
+                    return Err(format!("Skipped existing file: {file_name}"));
+                }
+                candidate
+            }
+            "overwrite" => {
+                if tokio::fs::metadata(&dir_buf).await.is_ok() {
+                    let _ = tokio::fs::remove_file(&dir_buf).await;
+                }
+                candidate
+            }
+            _ => File::get_available_filename(&candidate).await?,
+        };
+
         let resolved_name = File::get_file_name(&file_path)?;
         Ok((file_path, resolved_name))
     }

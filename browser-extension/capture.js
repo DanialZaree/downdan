@@ -1,5 +1,6 @@
 const params = new URLSearchParams(window.location.search);
 const captureId = params.get('id');
+const sessionStore = chrome.storage?.session || chrome.storage?.local;
 
 // Views
 const setupView = document.getElementById('setup-view');
@@ -584,7 +585,7 @@ async function loadCapture() {
   }
 
   const key = `capture_${captureId}`;
-  const stored = await chrome.storage.session.get(key);
+  const stored = await sessionStore.get(key);
   captureData = stored[key];
   if (!captureData) {
     window.close();
@@ -1292,7 +1293,7 @@ btnBrowser.addEventListener('click', () => {
 });
 
 btnCancel.addEventListener('click', () => {
-  if (captureId) chrome.storage.session.remove(`capture_${captureId}`);
+  if (captureId) sessionStore.remove(`capture_${captureId}`);
   window.close();
 });
 

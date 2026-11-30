@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 mod actions;
-mod bandwidth;
+pub mod bandwidth;
 mod chunk;
 mod event;
 mod monitor;

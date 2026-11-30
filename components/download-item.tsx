@@ -6,10 +6,25 @@ import ActionButtons from './action-buttons';
 import { FileIcon } from './file-icon';
 import StatusAndSpeed from './status-and-speed';
 import { Status } from './types';
+import { Checkbox } from './ui/checkbox';
 
 import type { DownloadType } from './types';
 
-function DownloadItem({ download }: { download: DownloadType }) {
+function DownloadItem({
+  download,
+  selected = false,
+  onToggleSelect,
+  queueId,
+  canMoveUp,
+  canMoveDown,
+}: {
+  download: DownloadType;
+  selected?: boolean;
+  onToggleSelect?: (id: number, shiftKey: boolean) => void;
+  queueId?: string | null;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+}) {
   const isDone = download.status === Status.Completed;
   const sizeLabel =
     download.total_bytes > 0
@@ -19,9 +34,23 @@ function DownloadItem({ download }: { download: DownloadType }) {
         : 'Unknown size';
 
   return (
-    <div className="bg-card border-border rounded-xl border px-4 py-3 transition-colors hover:border-white/[0.12]">
+    <div
+      className={`bg-card rounded-xl border px-4 py-3 transition-colors ${
+        selected ? 'border-white/30 bg-white/[0.04]' : 'border-border hover:border-white/[0.12]'
+      }`}
+    >
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
+          {onToggleSelect && (
+            <Checkbox
+              checked={selected}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect(download.id, e.shiftKey);
+              }}
+              aria-label={`Select ${download.file_name}`}
+            />
+          )}
           <div className="text-muted-foreground grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/[0.05] bg-white/[0.03]">
             <FileIcon extension={download.extension} />
           </div>
@@ -48,6 +77,9 @@ function DownloadItem({ download }: { download: DownloadType }) {
           url={download.url}
           status={download.status}
           filename={download.file_name}
+          queueId={queueId}
+          canMoveUp={canMoveUp}
+          canMoveDown={canMoveDown}
         />
       </div>
 

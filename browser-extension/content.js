@@ -53,20 +53,72 @@
 
   // Contextual selection pill state
   let selectionPillEnabled = true;
+  let floatingButtonEnabled = true;
+  let ignoredDomains = [];
+  let ignoredExts = [];
   let selectionShadowRoot = null;
   let selectionItems = [];
   let selectionCheckTimer = null;
   let pillFadeTimer = null;
   let lastPointer = { x: 0, y: 0 };
 
-  chrome.storage?.local?.get?.({ selectionPill: true }, (prefs) => {
-    selectionPillEnabled = prefs?.selectionPill !== false;
-  });
+  function isCurrentSiteIgnored() {
+    const host = (window.location.hostname || '').toLowerCase();
+    return ignoredDomains.some((dom) => {
+      const clean = String(dom || '')
+        .trim()
+        .toLowerCase();
+      return clean && (host === clean || host.endsWith(`.${clean}`) || host.includes(clean));
+    });
+  }
+
+  function isItemIgnored(item) {
+    if (isCurrentSiteIgnored()) return true;
+    const ext = String(item?.ext || '').toLowerCase();
+    if (
+      ext &&
+      ignoredExts.some(
+        (e) =>
+          String(e || '')
+            .trim()
+            .replace(/^\./, '')
+            .toLowerCase() === ext,
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  chrome.storage?.local?.get?.(
+    { selectionPill: true, floatingButton: true, ignoredDomains: [], ignoredExts: [] },
+    (prefs) => {
+      selectionPillEnabled = prefs?.selectionPill !== false;
+      floatingButtonEnabled = prefs?.floatingButton !== false;
+      ignoredDomains = Array.isArray(prefs?.ignoredDomains) ? prefs.ignoredDomains : [];
+      ignoredExts = Array.isArray(prefs?.ignoredExts) ? prefs.ignoredExts : [];
+    },
+  );
 
   chrome.storage?.onChanged?.addListener?.((changes, area) => {
-    if (area === 'local' && changes.selectionPill) {
+    if (area !== 'local') return;
+    if (changes.selectionPill) {
       selectionPillEnabled = changes.selectionPill.newValue !== false;
       if (!selectionPillEnabled) hideSelectionPill();
+    }
+    if (changes.floatingButton) {
+      floatingButtonEnabled = changes.floatingButton.newValue !== false;
+      render();
+    }
+    if (changes.ignoredDomains) {
+      ignoredDomains = Array.isArray(changes.ignoredDomains.newValue)
+        ? changes.ignoredDomains.newValue
+        : [];
+      if (isCurrentSiteIgnored()) hideSelectionPill();
+      render();
+    }
+    if (changes.ignoredExts) {
+      ignoredExts = Array.isArray(changes.ignoredExts.newValue) ? changes.ignoredExts.newValue : [];
     }
   });
 
@@ -277,7 +329,8 @@
   }
 
   function showSelectionPill(items, x, y) {
-    if (!selectionPillEnabled || items.length === 0) {
+    const visibleItems = items.filter((it) => !isItemIgnored(it));
+    if (!selectionPillEnabled || visibleItems.length === 0) {
       hideSelectionPill();
       return;
     }
@@ -287,7 +340,8 @@
       pillFadeTimer = null;
     }
 
-    selectionItems = items;
+    selectionItems = visibleItems;
+    items = visibleItems;
     let host = document.getElementById(SELECTION_HOST_ID);
     if (!host) {
       host = document.createElement('div');
@@ -560,7 +614,12 @@
 
   function render() {
     const existing = document.getElementById(HOST_ID);
-    if (dismissed || currentItems.length === 0) {
+    if (
+      !floatingButtonEnabled ||
+      isCurrentSiteIgnored() ||
+      dismissed ||
+      currentItems.length === 0
+    ) {
       if (existing) existing.remove();
       return;
     }

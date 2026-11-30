@@ -3,25 +3,46 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { save } from '@tauri-apps/plugin-dialog';
 import { AnimatePresence, motion } from 'framer-motion';
-import { DownloadIcon, ListPlus, Pause, Play, Trash2, Upload } from 'lucide-react';
+import {
+  Clock,
+  DownloadIcon,
+  FileDown,
+  ListPlus,
+  Pause,
+  Play,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { BatchImportDialog } from '@/components/batch-import-dialog';
 import DownloadBar from '@/components/download-bar';
 import { EmptyDownloadsIntro } from '@/components/empty-download-intro';
+import { QueueSettingsDialog } from '@/components/queue-settings-dialog';
+import { StatusFooter } from '@/components/status-footer';
 import { Button } from '@/components/ui/button';
-import { getAppSettings } from '@/lib/app-settings';
+import { Input } from '@/components/ui/input';
+import { getAppSettings, syncSettingsToBridge } from '@/lib/app-settings';
+import { assignDownloadsToQueue, updateQueue } from '@/lib/queues';
 
 import { useDownloads } from '../components/download-context';
 import DownloadItem from '../components/download-item';
 import DownloadSettingSheet from '../components/download-setting/download-setting-sheet';
 import { Status } from '../components/types';
 
+type StatusFilter = 'all' | 'active' | 'paused' | 'completed' | 'failed';
+type SortKey = 'recent' | 'name' | 'size' | 'progress';
+
 const statusRank = (s: Status) => {
   switch (s) {
     case Status.Downloading:
+    case Status.Writing:
+    case Status.Trying:
       return 0;
     case Status.Queued:
       return 1;
@@ -30,26 +51,38 @@ const statusRank = (s: Status) => {
   }
 };
 
+function matchesStatusFilter(s: Status, filter: StatusFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'active') {
+    return (
+      s === Status.Downloading || s === Status.Queued || s === Status.Trying || s === Status.Writing
+    );
+  }
+  if (filter === 'paused') return s === Status.Paused;
+  if (filter === 'completed') return s === Status.Completed;
+  return s === Status.Failed;
+}
+
 export default function Page() {
   const { filteredDownloads, isLoading, removeDownload, queues, selectedQueueId } = useDownloads();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [queueBatchOpen, setQueueBatchOpen] = useState(false);
+  const [queueSettingsOpen, setQueueSettingsOpen] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [url, setUrl] = useState('');
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [sortBy, setSortBy] = useState<SortKey>('recent');
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkQueueTarget, setBulkQueueTarget] = useState('');
+
+  const lastSelectedIdRef = useRef<number | null>(null);
   const prevStatus = useRef<Map<number, Status>>(new Map());
   const [justPromotedId, setJustPromotedId] = useState<number | null>(null);
 
   useEffect(() => {
-    const s = getAppSettings();
-    fetch('http://127.0.0.1:17890/defaults', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        default_download_dir: s.defaultDownloadDir || null,
-        chunk_count: s.chunkCount,
-      }),
-    }).catch(() => {});
+    void syncSettingsToBridge(getAppSettings());
   }, []);
 
   useEffect(() => {
@@ -111,54 +144,125 @@ export default function Page() {
     }
   }, [filteredDownloads]);
 
+  useEffect(() => {
+    const validIds = new Set(filteredDownloads.map((d) => d.id));
+    setSelectedIds((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => validIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [filteredDownloads]);
+
   const activeQueue = useMemo(
     () => (selectedQueueId ? (queues.find((q) => q.id === selectedQueueId) ?? null) : null),
     [queues, selectedQueueId],
   );
 
   const ordered = useMemo(() => {
-    return [...filteredDownloads].sort((a, b) => {
+    const q = searchQuery.trim().toLowerCase();
+    const visible = filteredDownloads.filter((d) => {
+      if (!matchesStatusFilter(d.status, statusFilter)) return false;
+      if (!q) return true;
+      return (
+        d.file_name.toLowerCase().includes(q) ||
+        d.url.toLowerCase().includes(q) ||
+        d.extension.toLowerCase().includes(q)
+      );
+    });
+
+    // Preserve explicit queue order when viewing a queue under default "recent" sort
+    if (activeQueue && sortBy === 'recent') {
+      return visible;
+    }
+
+    return [...visible].sort((a, b) => {
+      if (sortBy === 'name') {
+        return a.file_name.localeCompare(b.file_name);
+      }
+      if (sortBy === 'size') {
+        const sizeA = a.total_bytes || a.downloaded_bytes;
+        const sizeB = b.total_bytes || b.downloaded_bytes;
+        return sizeB - sizeA;
+      }
+      if (sortBy === 'progress') {
+        const pctA =
+          a.status === Status.Completed
+            ? 1
+            : a.total_bytes > 0
+              ? a.downloaded_bytes / a.total_bytes
+              : 0;
+        const pctB =
+          b.status === Status.Completed
+            ? 1
+            : b.total_bytes > 0
+              ? b.downloaded_bytes / b.total_bytes
+              : 0;
+        return pctB - pctA;
+      }
+
       const rA = statusRank(a.status);
       const rB = statusRank(b.status);
       if (rA !== rB) return rA - rB;
-
       if (a.status === Status.Downloading && b.status === Status.Downloading) {
         return new Date(b.modified_at).getTime() - new Date(a.modified_at).getTime();
       }
-
       return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
     });
-  }, [filteredDownloads]);
+  }, [activeQueue, filteredDownloads, searchQuery, sortBy, statusFilter]);
 
   const stats = useMemo(() => {
     let active = 0;
     let paused = 0;
     let completed = 0;
-    for (const d of ordered) {
+    let failed = 0;
+    for (const d of filteredDownloads) {
       if (
         d.status === Status.Downloading ||
         d.status === Status.Queued ||
-        d.status === Status.Trying
+        d.status === Status.Trying ||
+        d.status === Status.Writing
       ) {
         active += 1;
-      } else if (d.status === Status.Paused || d.status === Status.Failed) {
+      } else if (d.status === Status.Paused) {
         paused += 1;
       } else if (d.status === Status.Completed) {
         completed += 1;
+      } else if (d.status === Status.Failed) {
+        failed += 1;
       }
     }
-    return { active, paused, completed };
-  }, [ordered]);
+    return { active, paused, completed, failed };
+  }, [filteredDownloads]);
 
   const summaryParts = useMemo(() => {
     const parts: string[] = [];
     if (activeQueue) parts.push(activeQueue.name);
-    parts.push(`${ordered.length} total`);
+    parts.push(`${filteredDownloads.length} total`);
     if (stats.active > 0) parts.push(`${stats.active} active`);
     if (stats.paused > 0) parts.push(`${stats.paused} paused`);
     if (stats.completed > 0) parts.push(`${stats.completed} completed`);
     return parts.join(' · ');
-  }, [activeQueue, ordered.length, stats.active, stats.paused, stats.completed]);
+  }, [activeQueue, filteredDownloads.length, stats.active, stats.paused, stats.completed]);
+
+  const handleToggleSelect = (id: number, shiftKey: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastSelectedIdRef.current !== null) {
+        const ids = ordered.map((d) => d.id);
+        const startIdx = ids.indexOf(lastSelectedIdRef.current);
+        const endIdx = ids.indexOf(id);
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          for (let i = lo; i <= hi; i += 1) next.add(ids[i]);
+          lastSelectedIdRef.current = id;
+          return next;
+        }
+      }
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      lastSelectedIdRef.current = id;
+      return next;
+    });
+  };
 
   const handlePauseAll = async () => {
     const targets = ordered.filter(
@@ -181,6 +285,45 @@ export default function Page() {
     }
   };
 
+  const selectedItems = useMemo(
+    () => ordered.filter((d) => selectedIds.has(d.id)),
+    [ordered, selectedIds],
+  );
+
+  const handleBulkExportUrls = async () => {
+    const urlsText = selectedItems.map((d) => d.url).join('\n');
+    try {
+      const path = await save({
+        defaultPath: 'downloads-urls.txt',
+        filters: [{ name: 'URL List', extensions: ['txt'] }],
+      });
+      if (path) {
+        await navigator.clipboard.writeText(urlsText);
+        toast.success(`Copied ${selectedItems.length} URLs (save path picked: ${path})`);
+      }
+    } catch {
+      await navigator.clipboard.writeText(urlsText).catch(() => {});
+      toast.success(`Copied ${selectedItems.length} URLs to clipboard`);
+    }
+  };
+
+  const handleToggleQueueRunning = () => {
+    if (!activeQueue) return;
+    const nextRunning = !activeQueue.running;
+    updateQueue(activeQueue.id, { running: nextRunning });
+    if (!nextRunning) {
+      for (const d of filteredDownloads) {
+        if (
+          d.status === Status.Downloading ||
+          d.status === Status.Queued ||
+          d.status === Status.Trying
+        ) {
+          void invoke('pause_download', { id: d.id }).catch(() => {});
+        }
+      }
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="mx-auto max-w-4xl px-5 py-4">
@@ -195,125 +338,351 @@ export default function Page() {
   }
 
   return (
-    <div className="relative mx-auto max-w-4xl space-y-3 px-5 py-4">
-      {isDraggingFiles && (
-        <div className="bg-background/85 fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 backdrop-blur-sm">
-          <div className="border-primary/60 bg-card flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-10 py-8 shadow-lg">
-            <Upload className="text-primary h-10 w-10" />
-            <p className="text-base font-semibold">Drop .torrent or .txt URL list</p>
-            <p className="text-muted-foreground text-xs">
-              danDown will automatically queue all links and torrents
-            </p>
+    <div className="flex min-h-full flex-col">
+      <div className="relative mx-auto w-full max-w-4xl flex-1 space-y-3 px-5 py-4">
+        {isDraggingFiles && (
+          <div className="bg-background/85 fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 backdrop-blur-sm">
+            <div className="border-primary/60 bg-card flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-10 py-8 shadow-lg">
+              <Upload className="text-primary h-10 w-10" />
+              <p className="text-base font-semibold">Drop .torrent or .txt URL list</p>
+              <p className="text-muted-foreground text-xs">
+                danDown will automatically queue all links and torrents
+              </p>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <div className="bg-background/95 sticky top-0 z-20 pb-2 backdrop-blur-sm">
-        <DownloadBar
+        <div className="bg-background/95 sticky top-0 z-20 space-y-2 pb-1 backdrop-blur-sm">
+          <DownloadBar
+            setUrl={setUrl}
+            url={url}
+            setIsModalOpen={setIsModalOpen}
+            selectedQueueId={selectedQueueId}
+          />
+
+          {(filteredDownloads.length > 0 || activeQueue) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
+                <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search filename or URL…"
+                  className="bg-card border-border h-7 pr-7 pl-8 text-xs"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    ['all', 'All'],
+                    ['active', `Active (${stats.active})`],
+                    ['paused', `Paused (${stats.paused})`],
+                    ['completed', `Done (${stats.completed})`],
+                    ['failed', `Failed (${stats.failed})`],
+                  ] as [StatusFilter, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStatusFilter(key)}
+                    className={`h-6 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                      statusFilter === key
+                        ? 'bg-white text-black'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+
+                <select
+                  aria-label="Sort downloads"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  className="bg-card border-border text-muted-foreground ml-1 h-6 rounded-md border px-2 text-[11px] outline-none"
+                >
+                  <option value="recent">{activeQueue ? 'Queue order' : 'Recent'}</option>
+                  <option value="name">Name</option>
+                  <option value="size">Size</option>
+                  <option value="progress">Progress</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {activeQueue && (
+          <div className="bg-card border-border flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-foreground font-medium">{activeQueue.name}</span>
+              <span className="text-muted-foreground text-[11px] tabular-nums">
+                Max {activeQueue.maxConcurrent} concurrent
+                {activeQueue.scheduleEnabled
+                  ? ` · Scheduled ${activeQueue.startTime}–${activeQueue.stopTime}`
+                  : ''}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={activeQueue.running ? 'outline' : 'default'}
+                className={`h-7 text-xs ${
+                  activeQueue.running ? '' : 'bg-white text-black hover:bg-zinc-200'
+                }`}
+                onClick={handleToggleQueueRunning}
+              >
+                {activeQueue.running ? (
+                  <>
+                    <Pause className="mr-1 h-3 w-3" /> Stop Queue
+                  </>
+                ) : (
+                  <>
+                    <Play className="mr-1 h-3 w-3" /> Start Queue
+                  </>
+                )}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => setQueueSettingsOpen(true)}
+              >
+                <Clock className="mr-1 h-3 w-3" /> Schedule
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs"
+                onClick={() => setQueueBatchOpen(true)}
+              >
+                <ListPlus className="mr-1 h-3 w-3" /> Add links
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {selectedIds.size > 0 && (
+          <div className="border-border bg-card flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-medium tabular-nums">{selectedIds.size} selected</span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set(ordered.map((d) => d.id)))}
+                className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
+              >
+                Select all ({ordered.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={() => {
+                  for (const item of selectedItems) {
+                    if (item.status === Status.Paused || item.status === Status.Failed) {
+                      void invoke('resume_download', { id: item.id });
+                    }
+                  }
+                }}
+              >
+                <Play className="mr-1 h-3 w-3" /> Resume
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={() => {
+                  for (const item of selectedItems) {
+                    if (item.status === Status.Downloading || item.status === Status.Queued) {
+                      void invoke('pause_download', { id: item.id });
+                    }
+                  }
+                }}
+              >
+                <Pause className="mr-1 h-3 w-3" /> Pause
+              </Button>
+              {queues.length > 0 && (
+                <select
+                  aria-label="Move selected to queue"
+                  value={bulkQueueTarget}
+                  onChange={(e) => {
+                    const qid = e.target.value;
+                    if (!qid) return;
+                    assignDownloadsToQueue(qid, Array.from(selectedIds));
+                    toast.success(`Added ${selectedIds.size} item(s) to queue`);
+                    setBulkQueueTarget('');
+                  }}
+                  className="bg-input border-border text-foreground h-7 rounded border px-2 text-xs outline-none"
+                >
+                  <option value="">Move to queue…</option>
+                  {queues.map((q) => (
+                    <option key={q.id} value={q.id}>
+                      {q.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={handleBulkExportUrls}
+              >
+                <FileDown className="mr-1 h-3 w-3" /> Copy URLs
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                onClick={async () => {
+                  const targets = selectedItems.filter(
+                    (d) => d.status !== Status.Downloading && d.status !== Status.Writing,
+                  );
+                  await Promise.all(targets.map((d) => removeDownload(d.id, false)));
+                  setSelectedIds(new Set());
+                }}
+              >
+                <Trash2 className="mr-1 h-3 w-3" /> Remove
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {(ordered.length > 0 || activeQueue) && (
+          <div className="flex items-center justify-between px-0.5 text-xs">
+            <span className="text-muted-foreground tabular-nums">{summaryParts}</span>
+
+            <div className="flex items-center gap-1">
+              {stats.active > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                  onClick={handlePauseAll}
+                >
+                  <Pause className="mr-1 h-3 w-3" />
+                  Pause all
+                </Button>
+              )}
+              {stats.paused > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                  onClick={handleResumeAll}
+                >
+                  <Play className="mr-1 h-3 w-3" />
+                  Resume all
+                </Button>
+              )}
+              {stats.completed > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                  onClick={handleClearCompleted}
+                >
+                  <Trash2 className="mr-1 h-3 w-3" />
+                  Clear completed
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {ordered.length === 0 ? (
+          filteredDownloads.length > 0 ? (
+            <div className="text-muted-foreground py-16 text-center text-xs">
+              No downloads match the current search or filter.
+            </div>
+          ) : (
+            <EmptyDownloadsIntro />
+          )
+        ) : (
+          <div className="flex flex-col gap-2">
+            <AnimatePresence initial={false}>
+              {ordered.map((item, idx) => {
+                const highlighted = justPromotedId === item.id;
+                const inQueueOrder = Boolean(activeQueue && sortBy === 'recent');
+                return (
+                  <motion.div
+                    key={item.id}
+                    layout
+                    initial={highlighted ? { opacity: 0, y: 12 } : false}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{
+                      duration: 0.18,
+                      ease: 'easeOut',
+                    }}
+                    className={highlighted ? 'rounded-xl ring-2 ring-blue-500/40' : ''}
+                  >
+                    <DownloadItem
+                      download={item}
+                      selected={selectedIds.has(item.id)}
+                      onToggleSelect={handleToggleSelect}
+                      queueId={inQueueOrder ? activeQueue?.id : null}
+                      canMoveUp={inQueueOrder && idx > 0}
+                      canMoveDown={inQueueOrder && idx < ordered.length - 1}
+                    />
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
+          </div>
+        )}
+
+        <DownloadSettingSheet
           setUrl={setUrl}
           url={url}
-          setIsModalOpen={setIsModalOpen}
-          selectedQueueId={selectedQueueId}
+          open={isModalOpen}
+          onOpenChange={setIsModalOpen}
+        />
+
+        <BatchImportDialog
+          open={queueBatchOpen}
+          onOpenChange={setQueueBatchOpen}
+          defaultQueueId={selectedQueueId}
+        />
+
+        <QueueSettingsDialog
+          open={queueSettingsOpen}
+          onOpenChange={setQueueSettingsOpen}
+          queue={activeQueue}
         />
       </div>
 
-      {(ordered.length > 0 || activeQueue) && (
-        <div className="flex items-center justify-between px-0.5 text-xs">
-          <span className="text-muted-foreground tabular-nums">{summaryParts}</span>
-
-          <div className="flex items-center gap-1">
-            {activeQueue && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
-                onClick={() => setQueueBatchOpen(true)}
-              >
-                <ListPlus className="mr-1 h-3 w-3" />
-                Add links
-              </Button>
-            )}
-            {stats.active > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
-                onClick={handlePauseAll}
-              >
-                <Pause className="mr-1 h-3 w-3" />
-                Pause all
-              </Button>
-            )}
-            {stats.paused > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
-                onClick={handleResumeAll}
-              >
-                <Play className="mr-1 h-3 w-3" />
-                Resume all
-              </Button>
-            )}
-            {stats.completed > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
-                onClick={handleClearCompleted}
-              >
-                <Trash2 className="mr-1 h-3 w-3" />
-                Clear completed
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {ordered.length === 0 ? (
-        <EmptyDownloadsIntro />
-      ) : (
-        <div className="flex flex-col gap-2">
-          <AnimatePresence initial={false}>
-            {ordered.map((item) => {
-              const highlighted = justPromotedId === item.id;
-              return (
-                <motion.div
-                  key={item.id}
-                  layout
-                  initial={highlighted ? { opacity: 0, y: 12 } : false}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{
-                    duration: 0.18,
-                    ease: 'easeOut',
-                  }}
-                  className={highlighted ? 'rounded-xl ring-2 ring-blue-500/40' : ''}
-                >
-                  <DownloadItem download={item} />
-                </motion.div>
-              );
-            })}
-          </AnimatePresence>
-        </div>
-      )}
-
-      <DownloadSettingSheet
-        setUrl={setUrl}
-        url={url}
-        open={isModalOpen}
-        onOpenChange={setIsModalOpen}
-      />
-
-      <BatchImportDialog
-        open={queueBatchOpen}
-        onOpenChange={setQueueBatchOpen}
-        defaultQueueId={selectedQueueId}
-      />
+      <StatusFooter />
     </div>
   );
 }

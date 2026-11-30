@@ -26,17 +26,50 @@ use crate::{
 pub const BRIDGE_ADDR: &str = "127.0.0.1:17890";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct AppDefaultsPayload {
-    default_download_dir: Option<String>,
-    chunk_count: i64,
+#[serde(default)]
+pub struct AppDefaultsPayload {
+    pub default_download_dir: Option<String>,
+    pub chunk_count: i64,
+    pub auto_categorize_folders: bool,
+    pub duplicate_policy: String,
+    pub global_speed_limit_kbps: u64,
+    pub ext_auto_intercept: bool,
+    pub ext_show_popup: bool,
+    pub ext_floating_button: bool,
+    pub ext_selection_pill: bool,
+    pub ext_min_capture_mb: f64,
+    pub ext_ignored_domains: Vec<String>,
+    pub ext_ignored_exts: Vec<String>,
 }
 
-static APP_DEFAULTS: Lazy<RwLock<AppDefaultsPayload>> = Lazy::new(|| {
-    RwLock::new(AppDefaultsPayload {
-        default_download_dir: None,
-        chunk_count: 8,
-    })
-});
+impl Default for AppDefaultsPayload {
+    fn default() -> Self {
+        Self {
+            default_download_dir: None,
+            chunk_count: 8,
+            auto_categorize_folders: false,
+            duplicate_policy: "rename".to_string(),
+            global_speed_limit_kbps: 0,
+            ext_auto_intercept: true,
+            ext_show_popup: true,
+            ext_floating_button: true,
+            ext_selection_pill: true,
+            ext_min_capture_mb: 1.0,
+            ext_ignored_domains: Vec::new(),
+            ext_ignored_exts: Vec::new(),
+        }
+    }
+}
+
+static APP_DEFAULTS: Lazy<RwLock<AppDefaultsPayload>> =
+    Lazy::new(|| RwLock::new(AppDefaultsPayload::default()));
+
+pub fn current_app_defaults() -> AppDefaultsPayload {
+    APP_DEFAULTS
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
 
 #[derive(Debug, Deserialize)]
 struct ExtensionCapturePayload {
@@ -221,18 +254,13 @@ async fn handle_connection(mut stream: TcpStream) {
             let _ = write_json(&mut stream, 200, true, "danDown bridge online", None).await;
         }
         ("GET", "/defaults") => {
-            let payload = APP_DEFAULTS
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or(AppDefaultsPayload {
-                    default_download_dir: None,
-                    chunk_count: 8,
-                });
+            let payload = current_app_defaults();
             let _ = write_raw_json(&mut stream, 200, &payload).await;
         }
         ("POST", "/defaults") => {
             let body = &buf[header_end..buf.len().min(header_end + content_length)];
             if let Ok(parsed) = serde_json::from_slice::<AppDefaultsPayload>(body) {
+                let speed_bps = parsed.global_speed_limit_kbps.saturating_mul(1024);
                 if let Ok(mut guard) = APP_DEFAULTS.write() {
                     guard.default_download_dir = parsed
                         .default_download_dir
@@ -241,7 +269,32 @@ async fn handle_connection(mut stream: TcpStream) {
                         .filter(|s| !s.is_empty())
                         .map(String::from);
                     guard.chunk_count = parsed.chunk_count.clamp(1, 16);
+                    guard.auto_categorize_folders = parsed.auto_categorize_folders;
+                    guard.duplicate_policy = match parsed.duplicate_policy.trim().to_ascii_lowercase().as_str() {
+                        "overwrite" => "overwrite".to_string(),
+                        "skip" => "skip".to_string(),
+                        _ => "rename".to_string(),
+                    };
+                    guard.global_speed_limit_kbps = parsed.global_speed_limit_kbps;
+                    guard.ext_auto_intercept = parsed.ext_auto_intercept;
+                    guard.ext_show_popup = parsed.ext_show_popup;
+                    guard.ext_floating_button = parsed.ext_floating_button;
+                    guard.ext_selection_pill = parsed.ext_selection_pill;
+                    guard.ext_min_capture_mb = parsed.ext_min_capture_mb.clamp(0.1, 1024.0);
+                    guard.ext_ignored_domains = parsed
+                        .ext_ignored_domains
+                        .into_iter()
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    guard.ext_ignored_exts = parsed
+                        .ext_ignored_exts
+                        .into_iter()
+                        .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
                 }
+                crate::manager::bandwidth::set_user_global_limit_bps(speed_bps);
                 let _ = write_json(&mut stream, 200, true, "Defaults synced", None).await;
             } else {
                 let _ = write_json(&mut stream, 400, false, "Invalid defaults payload", None).await;

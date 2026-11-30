@@ -3,21 +3,28 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
-import { DownloadIcon, FileUp, Link2, ListPlus, SlidersHorizontal, X } from 'lucide-react';
+import { DownloadIcon, FileUp, Film, Link2, ListPlus, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { extractUrlsFromText, getAppSettings, looksLikeDownloadableUrl } from '@/lib/app-settings';
+import {
+  extractUrlsFromText,
+  getAppSettings,
+  isSupportedVideoSiteUrl,
+  looksLikeDownloadableUrl,
+} from '@/lib/app-settings';
 import { assignDownloadsToQueue } from '@/lib/queues';
 import { cn } from '@/lib/utils';
 import { urlFormSchema } from '@/lib/validation';
 
 import { BatchImportDialog } from './batch-import-dialog';
+import { useDownloads } from './download-context';
 import { Form, FormControl, FormField, FormItem } from './ui/form';
 import { Loading } from './ui/loading';
+import { VideoQualityDialog } from './video-quality-dialog';
 
 import type { DownloadType } from './types';
 import type React from 'react';
@@ -43,9 +50,12 @@ export default function DownloadBar({
   url,
   selectedQueueId,
 }: DownloadBarProps) {
+  const { queues } = useDownloads();
   const [isLoading, setIsLoading] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchInitialText, setBatchInitialText] = useState<string | undefined>(undefined);
+  const [videoDialogOpen, setVideoDialogOpen] = useState(false);
+  const [videoProbeUrl, setVideoProbeUrl] = useState('');
   const [clipboardBatch, setClipboardBatch] = useState<string[]>([]);
   const lastCapturedClipboard = useRef<string>('');
 
@@ -140,7 +150,13 @@ export default function DownloadBar({
     };
 
     window.addEventListener('focus', checkClipboard);
-    return () => window.removeEventListener('focus', checkClipboard);
+    const poll = setInterval(() => {
+      if (document.hasFocus()) void checkClipboard();
+    }, 3000);
+    return () => {
+      window.removeEventListener('focus', checkClipboard);
+      clearInterval(poll);
+    };
   }, [form, setUrl]);
 
   useEffect(() => {
@@ -177,6 +193,44 @@ export default function DownloadBar({
   const urlError = form.formState.errors.url;
   const hasUrl = url.trim().length > 0;
 
+  const startDirectDownload = useCallback(
+    async (targetUrl: string) => {
+      const defaults = getAppSettings();
+      setIsLoading(true);
+      try {
+        const beforeList = selectedQueueId
+          ? await invoke<DownloadType[]>('get_download_list').catch(() => [])
+          : [];
+        const beforeIds = new Set(beforeList.map((d) => d.id));
+
+        await invoke('add_new_download', {
+          url: targetUrl,
+          options: {
+            chunk_count: defaults.chunkCount,
+            max_retries: defaults.maxRetries,
+            backoff_factor: defaults.backoffFactor,
+            timeout_secs: defaults.timeoutSecs,
+            engine: defaults.defaultEngine,
+            aria2_path: defaults.aria2Path || undefined,
+            ...(defaults.defaultDownloadDir ? { file_path: defaults.defaultDownloadDir } : {}),
+          },
+        });
+        if (selectedQueueId) {
+          const afterList = await invoke<DownloadType[]>('get_download_list').catch(() => []);
+          const newIds = afterList.filter((d) => !beforeIds.has(d.id)).map((d) => d.id);
+          if (newIds.length > 0) assignDownloadsToQueue(selectedQueueId, newIds);
+        }
+        form.setValue('url', '');
+        setUrl('');
+      } catch (error) {
+        toast.error(`${error}`);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [form, selectedQueueId, setUrl],
+  );
+
   const handleSubmit = async (value: z.infer<typeof urlFormSchema>) => {
     const trimmed = value.url.trim();
     if (!trimmed) {
@@ -192,38 +246,13 @@ export default function DownloadBar({
       return;
     }
 
-    const defaults = getAppSettings();
-    setIsLoading(true);
-    try {
-      const beforeList = selectedQueueId
-        ? await invoke<DownloadType[]>('get_download_list').catch(() => [])
-        : [];
-      const beforeIds = new Set(beforeList.map((d) => d.id));
-
-      await invoke('add_new_download', {
-        url: trimmed,
-        options: {
-          chunk_count: defaults.chunkCount,
-          max_retries: defaults.maxRetries,
-          backoff_factor: defaults.backoffFactor,
-          timeout_secs: defaults.timeoutSecs,
-          engine: defaults.defaultEngine,
-          aria2_path: defaults.aria2Path || undefined,
-          ...(defaults.defaultDownloadDir ? { file_path: defaults.defaultDownloadDir } : {}),
-        },
-      });
-      if (selectedQueueId) {
-        const afterList = await invoke<DownloadType[]>('get_download_list').catch(() => []);
-        const newIds = afterList.filter((d) => !beforeIds.has(d.id)).map((d) => d.id);
-        if (newIds.length > 0) assignDownloadsToQueue(selectedQueueId, newIds);
-      }
-      form.setValue('url', '');
-      setUrl('');
-    } catch (error) {
-      toast.error(`${error}`);
-    } finally {
-      setIsLoading(false);
+    if (isSupportedVideoSiteUrl(trimmed)) {
+      setVideoProbeUrl(trimmed);
+      setVideoDialogOpen(true);
+      return;
     }
+
+    await startDirectDownload(trimmed);
   };
 
   const handleImportFile = async () => {
@@ -290,6 +319,15 @@ export default function DownloadBar({
         defaultQueueId={selectedQueueId}
       />
 
+      <VideoQualityDialog
+        open={videoDialogOpen}
+        onOpenChange={setVideoDialogOpen}
+        url={videoProbeUrl}
+        queues={queues}
+        selectedQueueId={selectedQueueId}
+        onFallbackDirectDownload={startDirectDownload}
+      />
+
       <div
         className={cn(
           'bg-card border-border flex h-10 items-center gap-1.5 rounded-lg border px-3 transition-colors focus-within:border-white/20',
@@ -339,6 +377,22 @@ export default function DownloadBar({
                 </FormItem>
               )}
             />
+            {hasUrl && isSupportedVideoSiteUrl(url) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 rounded-md px-2 text-xs"
+                onClick={() => {
+                  setVideoProbeUrl(url.trim());
+                  setVideoDialogOpen(true);
+                }}
+                title="Choose video/audio quality (yt-dlp)"
+              >
+                <Film className="mr-1 h-3.5 w-3.5" />
+                Video
+              </Button>
+            )}
             {hasUrl && (
               <Button
                 type="submit"

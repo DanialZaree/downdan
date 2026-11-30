@@ -1,17 +1,33 @@
 export type BuilderPreset = 'default' | 'high-throughput' | 'low-cpu' | 'satellite' | 'custom';
 export type DownloadEngine = 'native' | 'aria2';
+export type DuplicatePolicy = 'rename' | 'overwrite' | 'skip';
+export type PostDownloadAction = 'none' | 'notify' | 'quit' | 'sleep' | 'shutdown';
 
 export interface AppSettings {
   preset: BuilderPreset;
   defaultEngine: DownloadEngine;
   aria2Path: string;
+  ytdlpPath: string;
   chunkCount: number;
   maxRetries: number;
   backoffFactor: number;
   timeoutSecs: number;
   defaultDownloadDir: string;
+  autoCategorizeFolders: boolean;
+  duplicatePolicy: DuplicatePolicy;
+  globalSpeedLimitKbps: number;
+  speedLimitEnabled: boolean;
+  savedSpeedLimitKbps: number;
+  postDownloadAction: PostDownloadAction;
   clipboardMonitor: boolean;
   autoCheckUpdates: boolean;
+  extAutoIntercept: boolean;
+  extShowPopup: boolean;
+  extFloatingButton: boolean;
+  extSelectionPill: boolean;
+  extMinCaptureMb: number;
+  extIgnoredDomains: string;
+  extIgnoredExts: string;
 }
 
 export const PRESET_CONFIGS: Record<
@@ -48,10 +64,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   preset: 'default',
   defaultEngine: 'aria2',
   aria2Path: '',
+  ytdlpPath: '',
   ...PRESET_CONFIGS.default,
   defaultDownloadDir: '',
+  autoCategorizeFolders: false,
+  duplicatePolicy: 'rename',
+  globalSpeedLimitKbps: 0,
+  speedLimitEnabled: false,
+  savedSpeedLimitKbps: 2048,
+  postDownloadAction: 'notify',
   clipboardMonitor: true,
   autoCheckUpdates: true,
+  extAutoIntercept: true,
+  extShowPopup: true,
+  extFloatingButton: true,
+  extSelectionPill: true,
+  extMinCaptureMb: 1,
+  extIgnoredDomains: '',
+  extIgnoredExts: '',
 };
 
 const STORAGE_KEY = 'danDown_app_settings_v1';
@@ -186,4 +216,87 @@ export function extractUrlsFromText(text: string, html?: string): string[] {
   }
 
   return Array.from(unique);
+}
+
+function splitCommaTokens(raw: string, stripDot = false): string[] {
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .map((s) => (stripDot ? s.replace(/^\.+/, '') : s))
+    .filter(Boolean);
+}
+
+export async function syncSettingsToBridge(settings: AppSettings): Promise<void> {
+  const effectiveSpeedLimitKbps = settings.speedLimitEnabled
+    ? Math.max(0, Math.round(settings.savedSpeedLimitKbps || settings.globalSpeedLimitKbps || 0))
+    : 0;
+
+  try {
+    await fetch('http://127.0.0.1:17890/defaults', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        default_download_dir: settings.defaultDownloadDir || null,
+        chunk_count: settings.chunkCount,
+        auto_categorize_folders: settings.autoCategorizeFolders,
+        duplicate_policy: settings.duplicatePolicy,
+        global_speed_limit_kbps: effectiveSpeedLimitKbps,
+        ext_auto_intercept: settings.extAutoIntercept,
+        ext_show_popup: settings.extShowPopup,
+        ext_floating_button: settings.extFloatingButton,
+        ext_selection_pill: settings.extSelectionPill,
+        ext_min_capture_mb: settings.extMinCaptureMb,
+        ext_ignored_domains: splitCommaTokens(settings.extIgnoredDomains),
+        ext_ignored_exts: splitCommaTokens(settings.extIgnoredExts, true),
+      }),
+    });
+  } catch {
+    // bridge offline
+  }
+
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('set_global_speed_limit', { limitKbps: effectiveSpeedLimitKbps });
+    } catch {
+      // ignore outside tauri
+    }
+  }
+}
+
+export function isSupportedVideoSiteUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl.trim());
+    if (!['http:', 'https:'].includes(u.protocol)) return false;
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (
+      host.includes('youtube.com') &&
+      (path.startsWith('/watch') || path.startsWith('/shorts/'))
+    ) {
+      return true;
+    }
+    if (host === 'youtu.be' && path.length > 1) return true;
+    if (host.includes('vimeo.com') && /^\/\d+/.test(path)) return true;
+    if (host.includes('twitch.tv') && (path.includes('/videos/') || path.includes('/clip/'))) {
+      return true;
+    }
+    if (
+      (host === 'x.com' || host.endsWith('.x.com') || host.includes('twitter.com')) &&
+      path.includes('/status/')
+    ) {
+      return true;
+    }
+    if (host.includes('instagram.com') && (path.startsWith('/reel/') || path.startsWith('/p/'))) {
+      return true;
+    }
+    if (host.includes('tiktok.com') && path.includes('/video/')) return true;
+    if (host.includes('dailymotion.com') && path.startsWith('/video/')) return true;
+    if (host.includes('soundcloud.com') && path.split('/').filter(Boolean).length >= 2) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }

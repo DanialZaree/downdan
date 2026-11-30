@@ -303,6 +303,10 @@ pub fn to_rpc_options(
     let mut extra = serde_json::Map::new();
     extra.insert("min-split-size".into(), "1M".into());
     extra.insert("continue".into(), "true".into());
+    if crate::bridge::current_app_defaults().duplicate_policy == "overwrite" {
+        extra.insert("allow-overwrite".into(), "true".into());
+        extra.insert("auto-file-renaming".into(), "false".into());
+    }
     if let Some(limit) = options.speed_limit.filter(|l| *l > 0) {
         extra.insert("max-download-limit".into(), limit.to_string().into());
     }
@@ -586,6 +590,19 @@ pub async fn shutdown() {
         if let Some(mut child) = rt.child.take() {
             let _ = child.kill();
         }
+    }
+}
+
+pub async fn set_global_speed_limit(limit_kbps: u64) {
+    if let Some(client) = active_client().await {
+        let mut opts = std::collections::HashMap::new();
+        let val = if limit_kbps == 0 {
+            "0".to_string()
+        } else {
+            format!("{limit_kbps}K")
+        };
+        opts.insert("max-overall-download-limit".to_string(), val);
+        let _ = client.change_global_option(opts).await;
     }
 }
 

@@ -27,6 +27,7 @@ import {
   getAppSettings,
   PRESET_CONFIGS,
   saveAppSettings,
+  syncSettingsToBridge,
 } from '@/lib/app-settings';
 import {
   checkForAppUpdates,
@@ -35,13 +36,25 @@ import {
   type UpdateCheckResult,
 } from '@/lib/updater';
 
-import type { AppSettings, BuilderPreset, DownloadEngine } from '@/lib/app-settings';
+import type {
+  AppSettings,
+  BuilderPreset,
+  DownloadEngine,
+  DuplicatePolicy,
+} from '@/lib/app-settings';
 
 interface Aria2StatusInfo {
   available: boolean;
   binary_path: string | null;
   version: string | null;
   rpc_running: boolean;
+  message: string;
+}
+
+interface YtdlpStatusInfo {
+  available: boolean;
+  binary_path: string | null;
+  version: string | null;
   message: string;
 }
 
@@ -76,10 +89,12 @@ export default function SettingsPage() {
   const [bridgeOnline, setBridgeOnline] = useState<boolean | null>(null);
   const [aria2Status, setAria2Status] = useState<Aria2StatusInfo | null>(null);
   const [checkingAria2, setCheckingAria2] = useState(false);
+  const [ytdlpStatus, setYtdlpStatus] = useState<YtdlpStatusInfo | null>(null);
+  const [checkingYtdlp, setCheckingYtdlp] = useState(false);
   const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('5');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
 
-  const [currentVersion, setCurrentVersion] = useState('0.1.8');
+  const [currentVersion, setCurrentVersion] = useState('0.1.9');
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -101,15 +116,22 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const refreshYtdlpStatus = useCallback(async (customPath: string) => {
+    setCheckingYtdlp(true);
+    try {
+      const info = await invoke<YtdlpStatusInfo>('check_ytdlp_status', {
+        customPath: customPath || null,
+      });
+      setYtdlpStatus(info);
+    } catch {
+      setYtdlpStatus(null);
+    } finally {
+      setCheckingYtdlp(false);
+    }
+  }, []);
+
   const syncDefaultsToBridge = useCallback((next: AppSettings) => {
-    fetch('http://127.0.0.1:17890/defaults', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        default_download_dir: next.defaultDownloadDir || null,
-        chunk_count: next.chunkCount,
-      }),
-    }).catch(() => {});
+    void syncSettingsToBridge(next);
   }, []);
 
   const handleCheckUpdates = useCallback(async (force = false) => {
@@ -129,7 +151,12 @@ export default function SettingsPage() {
   useEffect(() => {
     const loaded = getAppSettings();
     setSettings(loaded);
+    if (loaded.speedLimitEnabled && loaded.savedSpeedLimitKbps > 0) {
+      const mb = loaded.savedSpeedLimitKbps / 1024;
+      setGlobalSpeedLimitMb(mb % 1 === 0 ? String(mb) : mb.toFixed(1));
+    }
     refreshAria2Status(loaded.aria2Path);
+    refreshYtdlpStatus(loaded.ytdlpPath);
     syncDefaultsToBridge(loaded);
 
     getCurrentAppVersion()
@@ -151,7 +178,7 @@ export default function SettingsPage() {
     };
     window.addEventListener(UPDATE_STATUS_EVENT, onUpdateStatus);
     return () => window.removeEventListener(UPDATE_STATUS_EVENT, onUpdateStatus);
-  }, [handleCheckUpdates, refreshAria2Status, syncDefaultsToBridge]);
+  }, [handleCheckUpdates, refreshAria2Status, refreshYtdlpStatus, syncDefaultsToBridge]);
 
   useEffect(() => {
     let active = true;
@@ -322,25 +349,48 @@ export default function SettingsPage() {
     }
   };
 
+  const handleChooseYtdlpBinary = async () => {
+    try {
+      const selected = await open({
+        directory: false,
+        multiple: false,
+        title: 'Select yt-dlp Executable',
+      });
+      if (typeof selected === 'string') {
+        updateSettings({ ytdlpPath: selected });
+        refreshYtdlpStatus(selected);
+      }
+    } catch (err) {
+      console.error('Failed to pick yt-dlp executable:', err);
+    }
+  };
+
   const handleApplyGlobalAria2Options = async (concurrentRaw?: string, speedRaw?: string) => {
     const concurrentVal = concurrentRaw ?? globalMaxConcurrent;
     const speedVal = speedRaw ?? globalSpeedLimitMb;
     const concurrent = Math.max(1, Math.min(16, Number.parseInt(concurrentVal, 10) || 5));
     setGlobalMaxConcurrent(String(concurrent));
     const speedMb = Number.parseFloat(speedVal);
-    const limitValue =
-      Number.isFinite(speedMb) && speedMb > 0 ? `${Math.round(speedMb * 1024)}K` : '0';
+    const hasSpeedLimit = Number.isFinite(speedMb) && speedMb > 0;
+    const kbps = hasSpeedLimit ? Math.max(64, Math.round(speedMb * 1024)) : 0;
+    const limitValue = hasSpeedLimit ? `${kbps}K` : '0';
+
+    updateSettings({
+      speedLimitEnabled: hasSpeedLimit,
+      ...(hasSpeedLimit ? { savedSpeedLimitKbps: kbps, globalSpeedLimitKbps: kbps } : {}),
+    });
 
     try {
+      await invoke('set_global_speed_limit', { limitKbps: kbps });
       await invoke('engine_change_global_option', {
         options: {
           'max-concurrent-downloads': String(concurrent),
           'max-overall-download-limit': limitValue,
         },
-      });
+      }).catch(() => {});
       toast.success('Updated live engine limits');
     } catch (err) {
-      toast.error('Could not update aria2 limits', { description: String(err) });
+      toast.error('Could not update limits', { description: String(err) });
     }
   };
 
@@ -677,6 +727,36 @@ export default function SettingsPage() {
             </Button>
           </SettingRow>
 
+          <SettingRow
+            title="Auto-categorize downloads"
+            description="Sort default downloads into Programs, Archives, Video, Audio, Documents, and Images"
+          >
+            <Switch
+              id="auto-categorize-folders"
+              checked={settings.autoCategorizeFolders}
+              onCheckedChange={(checked) => updateSettings({ autoCategorizeFolders: checked })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            title="Duplicate file behavior"
+            description="What to do if the target filename already exists"
+          >
+            <Select
+              value={settings.duplicatePolicy}
+              onValueChange={(v) => updateSettings({ duplicatePolicy: v as DuplicatePolicy })}
+            >
+              <SelectTrigger id="duplicate-policy" className="h-8 w-48 text-xs">
+                <SelectValue placeholder="Auto-rename" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="rename">Auto-rename (file (1))</SelectItem>
+                <SelectItem value="overwrite">Overwrite existing</SelectItem>
+                <SelectItem value="skip">Skip existing file</SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+
           <SettingRow title="Connection profile" description="Preset concurrency and retry tuning">
             <Select
               value={settings.preset}
@@ -745,6 +825,64 @@ export default function SettingsPage() {
       <section className="space-y-2">
         <div className="flex items-center justify-between px-1">
           <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
+            Video Sites (yt-dlp)
+          </h2>
+          {ytdlpStatus && (
+            <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  ytdlpStatus.available ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              {ytdlpStatus.available
+                ? `yt-dlp ${ytdlpStatus.version || 'ready'}`
+                : 'yt-dlp not found'}
+            </span>
+          )}
+        </div>
+
+        <div className="bg-card border-border divide-border divide-y rounded-xl border">
+          <SettingRow
+            title="Custom yt-dlp path"
+            description={ytdlpStatus?.binary_path || ytdlpStatus?.message || 'Auto-detect on PATH'}
+          >
+            <Input
+              id="ytdlp-path"
+              value={settings.ytdlpPath}
+              onChange={(e) => updateSettings({ ytdlpPath: e.target.value })}
+              placeholder={ytdlpStatus?.binary_path || 'Auto-detect'}
+              className="h-8 w-52 font-mono text-xs"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 p-0"
+              onClick={handleChooseYtdlpBinary}
+              title="Browse yt-dlp binary"
+              aria-label="Browse yt-dlp binary"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-8 p-0"
+              onClick={() => refreshYtdlpStatus(settings.ytdlpPath)}
+              disabled={checkingYtdlp}
+              title="Re-check yt-dlp"
+              aria-label="Re-check yt-dlp"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingYtdlp ? 'animate-spin' : ''}`} />
+            </Button>
+          </SettingRow>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">
             Browser Integration
           </h2>
           {bridgeOnline !== null && (
@@ -761,8 +899,8 @@ export default function SettingsPage() {
 
         <div className="bg-card border-border divide-border divide-y rounded-xl border">
           <SettingRow
-            title="Chrome / Edge extension"
-            description="Load unpacked from the extension folder in chrome://extensions"
+            title="Chrome / Edge / Firefox extension"
+            description="Load unpacked from browser-extension/ (manifest v0.6.5 works on Chromium and Firefox 115+)"
           >
             <Button
               type="button"
@@ -781,6 +919,100 @@ export default function SettingsPage() {
               <FolderOpen className="mr-1.5 h-3.5 w-3.5" />
               Open Extension Folder
             </Button>
+          </SettingRow>
+
+          <SettingRow
+            title="Auto-intercept browser downloads"
+            description="Capture eligible browser downloads automatically in danDown"
+          >
+            <Switch
+              id="ext-auto-intercept"
+              checked={settings.extAutoIntercept}
+              onCheckedChange={(checked) => updateSettings({ extAutoIntercept: checked })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            title="Show IDM capture dialog"
+            description="Ask for save path, filename, and connections before starting"
+          >
+            <Switch
+              id="ext-show-popup"
+              checked={settings.extShowPopup}
+              onCheckedChange={(checked) => updateSettings({ extShowPopup: checked })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            title="Left-click selection pill"
+            description="Show floating pill when highlighting hyperlinks on web pages"
+          >
+            <Switch
+              id="ext-selection-pill"
+              checked={settings.extSelectionPill}
+              onCheckedChange={(checked) => updateSettings({ extSelectionPill: checked })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            title="Floating video & audio button"
+            description="Show capture pill when media streams play on a tab"
+          >
+            <Switch
+              id="ext-floating-button"
+              checked={settings.extFloatingButton}
+              onCheckedChange={(checked) => updateSettings({ extFloatingButton: checked })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            title="Minimum intercept size"
+            description="Ignore browser downloads smaller than this threshold"
+          >
+            <div className="relative flex items-center">
+              <Input
+                id="ext-min-capture-mb"
+                type="number"
+                min={0.1}
+                step={0.5}
+                value={settings.extMinCaptureMb}
+                onChange={(e) =>
+                  updateSettings({
+                    extMinCaptureMb: Math.max(0.1, Number.parseFloat(e.target.value) || 1),
+                  })
+                }
+                className="h-8 w-28 pr-10 text-right text-xs tabular-nums"
+              />
+              <span className="text-muted-foreground pointer-events-none absolute right-2.5 text-[11px]">
+                MB
+              </span>
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            title="Ignored domains"
+            description="Skip interception & pills on matching sites (comma-separated)"
+          >
+            <Input
+              id="ext-ignored-domains"
+              value={settings.extIgnoredDomains}
+              onChange={(e) => updateSettings({ extIgnoredDomains: e.target.value })}
+              placeholder="e.g. docs.google.com, localhost"
+              className="h-8 w-56 text-xs"
+            />
+          </SettingRow>
+
+          <SettingRow
+            title="Ignored file extensions"
+            description="Let the browser handle these extensions directly (comma-separated)"
+          >
+            <Input
+              id="ext-ignored-exts"
+              value={settings.extIgnoredExts}
+              onChange={(e) => updateSettings({ extIgnoredExts: e.target.value })}
+              placeholder="e.g. pdf, svg"
+              className="h-8 w-56 text-xs"
+            />
           </SettingRow>
         </div>
       </section>

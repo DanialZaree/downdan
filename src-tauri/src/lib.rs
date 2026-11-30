@@ -19,6 +19,7 @@ static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
 
 mod aria2;
 mod bridge;
+mod checksum;
 mod client;
 mod command;
 mod commands;
@@ -30,6 +31,7 @@ mod models;
 mod registry;
 mod repository;
 mod worker;
+mod ytdlp;
 
 #[macro_use]
 mod macros;
@@ -190,6 +192,14 @@ pub async fn run() {
             command::resume_download,
             command::pause_download,
             command::remove_download,
+            command::open_download_file,
+            command::get_download_details,
+            command::compute_file_checksum,
+            command::set_global_speed_limit,
+            command::execute_post_download_action,
+            command::check_ytdlp_status,
+            command::probe_video_formats,
+            command::download_video_with_ytdlp,
             commands::engine_get_version,
             commands::engine_add_uri,
             commands::engine_add_torrent,

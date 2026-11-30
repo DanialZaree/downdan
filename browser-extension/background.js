@@ -1,4 +1,5 @@
 const BRIDGE_BASE = 'http://127.0.0.1:17890';
+const sessionStore = chrome.storage?.session || chrome.storage?.local;
 const MIN_CAPTURE_BYTES = 1024 * 1024; // 1 MiB threshold for auto-intercept
 const MIN_DIRECT_MEDIA_BYTES = 512 * 1024; // Ignore tiny segment chunks (< 512 KiB)
 const POPUP_DEDUPE_MS = 4000;
@@ -29,13 +30,95 @@ function recordHandledDownloadId(id) {
   }
 }
 
+const DEFAULT_PREFS = {
+  autoIntercept: true,
+  showPopup: true,
+  floatingButton: true,
+  selectionPill: true,
+  minCaptureMb: 1,
+  ignoredDomains: [],
+  ignoredExts: [],
+};
+
+let lastDefaultsSyncAt = 0;
+
+async function syncBridgeDefaults(force = false) {
+  const now = Date.now();
+  if (!force && now - lastDefaultsSyncAt < 8000) return;
+  lastDefaultsSyncAt = now;
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/defaults`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(600),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const patch = {
+      autoIntercept: data.ext_auto_intercept !== false,
+      showPopup: data.ext_show_popup !== false,
+      floatingButton: data.ext_floating_button !== false,
+      selectionPill: data.ext_selection_pill !== false,
+      minCaptureMb: Number(data.ext_min_capture_mb) > 0 ? Number(data.ext_min_capture_mb) : 1,
+      ignoredDomains: Array.isArray(data.ext_ignored_domains) ? data.ext_ignored_domains : [],
+      ignoredExts: Array.isArray(data.ext_ignored_exts) ? data.ext_ignored_exts : [],
+    };
+    await chrome.storage.local.set(patch);
+  } catch {
+    // bridge offline; keep cached storage values
+  }
+}
+
 async function getSettings() {
-  const data = await chrome.storage.local.get({
-    autoIntercept: true,
-    showPopup: true,
-    floatingButton: true,
-  });
-  return data;
+  await syncBridgeDefaults(false);
+  return chrome.storage.local.get(DEFAULT_PREFS);
+}
+
+function isIgnoredByRules(targetUrl, referrerUrl, prefs) {
+  const ignoredDomains = Array.isArray(prefs?.ignoredDomains) ? prefs.ignoredDomains : [];
+  const ignoredExts = Array.isArray(prefs?.ignoredExts) ? prefs.ignoredExts : [];
+
+  const checkHost = (rawUrl) => {
+    if (!rawUrl || ignoredDomains.length === 0) return false;
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return ignoredDomains.some((dom) => {
+        const clean = String(dom || '')
+          .trim()
+          .toLowerCase();
+        return clean && (host === clean || host.endsWith(`.${clean}`) || host.includes(clean));
+      });
+    } catch {
+      return false;
+    }
+  };
+
+  if (checkHost(targetUrl) || checkHost(referrerUrl)) {
+    return true;
+  }
+
+  if (ignoredExts.length > 0 && targetUrl) {
+    try {
+      const pathname = new URL(targetUrl).pathname;
+      const extMatch = pathname.match(/\.([a-z0-9]{1,10})$/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : '';
+      if (
+        ext &&
+        ignoredExts.some(
+          (e) =>
+            String(e || '')
+              .trim()
+              .replace(/^\./, '')
+              .toLowerCase() === ext,
+        )
+      ) {
+        return true;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
+  return false;
 }
 
 async function isBridgeAlive(timeoutMs = 800) {
@@ -89,21 +172,30 @@ async function cleanupStaleWakeTabs(closeExtensionPopups = false) {
 
 function ensureContextMenus() {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: 'dandown-download-link',
-      title: 'Download with danDown',
-      contexts: ['link', 'video', 'audio'],
-    });
-    chrome.contextMenus.create({
-      id: 'dandown-download-selection',
-      title: 'Download selected links with danDown',
-      contexts: ['selection'],
-    });
-    chrome.contextMenus.create({
-      id: 'dandown-download-all',
-      title: 'Download all links with danDown',
-      contexts: ['page'],
-    });
+    chrome.contextMenus.create(
+      {
+        id: 'dandown-download-link',
+        title: 'Download with danDown',
+        contexts: ['link', 'video', 'audio'],
+      },
+      () => void chrome.runtime.lastError,
+    );
+    chrome.contextMenus.create(
+      {
+        id: 'dandown-download-selection',
+        title: 'Download selected links with danDown',
+        contexts: ['selection'],
+      },
+      () => void chrome.runtime.lastError,
+    );
+    chrome.contextMenus.create(
+      {
+        id: 'dandown-download-all',
+        title: 'Download all links with danDown',
+        contexts: ['page'],
+      },
+      () => void chrome.runtime.lastError,
+    );
   });
 }
 
@@ -325,7 +417,7 @@ async function openCapturePopup({ url, originalUrl, referrer, title, filename, t
   if (origKey) recentPopupUrls.set(origKey, now);
 
   const captureId = `${now}_${Math.random().toString(36).slice(2, 8)}`;
-  await chrome.storage.session.set({
+  await sessionStore.set({
     [`capture_${captureId}`]: {
       url,
       originalUrl: originalUrl || url,
@@ -351,19 +443,21 @@ async function openCapturePopup({ url, originalUrl, referrer, title, filename, t
     // fallback to default OS placement
   }
 
-  await chrome.windows.create({
+  const created = await chrome.windows.create({
     url: chrome.runtime.getURL(`capture.html?id=${encodeURIComponent(captureId)}`),
     type: 'popup',
     width,
     height,
     ...(left !== undefined ? { left, top } : {}),
-    focused: true,
   });
+  if (created?.id !== undefined) {
+    chrome.windows.update(created.id, { focused: true }).catch(() => {});
+  }
 }
 
 async function openBatchPopup({ items, referrer, pageTitle, mode }) {
   const batchId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  await chrome.storage.session.set({
+  await sessionStore.set({
     [`batch_${batchId}`]: {
       items,
       referrer: referrer || '',
@@ -386,14 +480,16 @@ async function openBatchPopup({ items, referrer, pageTitle, mode }) {
     // fallback
   }
 
-  await chrome.windows.create({
+  const created = await chrome.windows.create({
     url: chrome.runtime.getURL(`batch.html?id=${encodeURIComponent(batchId)}`),
     type: 'popup',
     width,
     height,
     ...(left !== undefined ? { left, top } : {}),
-    focused: true,
   });
+  if (created?.id !== undefined) {
+    chrome.windows.update(created.id, { focused: true }).catch(() => {});
+  }
 }
 
 async function extractTabLinks(tabId, mode, fallbackText, pageUrl) {
@@ -556,14 +652,18 @@ async function notifyTabContent(tabId, items) {
   chrome.tabs.sendMessage(tabId, { type: 'MEDIA_DETECTED', items }).catch(() => {});
 }
 
-function recordMedia(tabId, url, type, referrer) {
+async function recordMedia(tabId, url, type, referrer) {
   if (tabId < 0 || !/^https?:\/\//i.test(url)) return;
+  const settings = await getSettings();
+  if (!settings.floatingButton || isIgnoredByRules(url, referrer, settings)) return;
+
   const list = tabMedia.get(tabId) || [];
   if (list.some((item) => item.url === url)) return;
 
   chrome.tabs
     .get(tabId)
     .then((tab) => {
+      if (isIgnoredByRules(url, tab?.url || referrer, settings)) return;
       const title = (tab?.title || '').replace(/\s*[|–—-]\s*SoundCloud.*$/i, '').trim();
       const entry = { url, type, title, referrer: tab?.url || referrer, seenAt: Date.now() };
       if (type === 'HLS' || type === 'DASH') {
@@ -755,7 +855,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
       }
       if (msg.batchId) {
-        await chrome.storage.session.remove(`batch_${msg.batchId}`).catch(() => {});
+        await sessionStore.remove(`batch_${msg.batchId}`).catch(() => {});
       }
       return { ok: added > 0, added, failed };
     })()
@@ -775,7 +875,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     })
       .then((data) => {
         if (msg.captureId) {
-          chrome.storage.session.remove(`capture_${msg.captureId}`);
+          sessionStore.remove(`capture_${msg.captureId}`);
         }
         sendResponse({ ok: true, downloadId: data?.download_id ?? null });
       })
@@ -826,7 +926,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg?.type === 'FALLBACK_BROWSER_DOWNLOAD') {
     if (msg.captureId) {
-      chrome.storage.session.remove(`capture_${msg.captureId}`);
+      sessionStore.remove(`capture_${msg.captureId}`);
     }
     if (msg.url) {
       browserBypassUrls.add(msg.url);
@@ -921,22 +1021,26 @@ chrome.downloads.onCreated.addListener(async (item) => {
     return;
   }
 
-  if (item.totalBytes > 0 && item.totalBytes < MIN_CAPTURE_BYTES) return;
+  const settings = await getSettings();
+  const minBytes = Math.max(0.1, Number(settings.minCaptureMb ?? 1)) * 1024 * 1024;
+  if (item.totalBytes > 0 && item.totalBytes < minBytes) return;
 
-  const { autoIntercept, showPopup } = await getSettings();
-  if (!autoIntercept) return;
+  if (!settings.autoIntercept) return;
+  if (isIgnoredByRules(targetUrl, item.referrer, settings)) return;
+  const { showPopup } = settings;
 
   // Passive check only: never open tabs or wake the desktop app on background events.
   if (!(await isBridgeAlive())) return;
 
   recordHandledDownloadId(item.id);
   chrome.downloads.cancel(item.id, () => {
-    chrome.downloads.erase({ id: item.id });
+    void chrome.runtime.lastError;
+    chrome.downloads.erase({ id: item.id }, () => void chrome.runtime.lastError);
   });
 
   const inferredName = inferSmartFilename({
     itemFilename: item.filename,
-    finalUrl: item.finalUrl,
+    finalUrl: targetUrl,
     originalUrl: item.url,
   });
 

@@ -2,11 +2,28 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-import { Folder, Link2, Pause, Play, RotateCw, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  ExternalLink,
+  Folder,
+  Info,
+  Link2,
+  Pause,
+  Play,
+  RotateCw,
+  X,
+} from 'lucide-react';
 import { useCallback, useState } from 'react';
+import { toast } from 'sonner';
+
+import { getAppSettings } from '@/lib/app-settings';
+import { moveDownloadInQueue } from '@/lib/queues';
 
 import { RemoveDownloadDialog } from './confirm-modal';
 import { useDownloads } from './download-context';
+import { DownloadDetailsDialog } from './download-details-dialog';
 import { RefreshUrlDialog } from './refresh-url-dialog';
 import { Status } from './types';
 import { Button } from './ui/button';
@@ -21,6 +38,9 @@ interface ActionButtonsProps {
   filePath: string;
   filename: string;
   fileExist: boolean;
+  queueId?: string | null;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
 }
 
 export default function ActionButtons({
@@ -30,9 +50,13 @@ export default function ActionButtons({
   filePath,
   fileExist,
   filename,
+  queueId,
+  canMoveUp,
+  canMoveDown,
 }: ActionButtonsProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [refreshOpen, setRefreshOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const { removeDownload } = useDownloads();
 
   const isResumeDisabled = status === Status.Writing;
@@ -40,6 +64,7 @@ export default function ActionButtons({
   const canRemove = status !== Status.Downloading && status !== Status.Writing;
   const canReveal = status === Status.Completed && fileExist;
   const canRetry = status === Status.Failed;
+  const canRedownload = status === Status.Completed || status === Status.Failed;
   const canRefreshUrl = status === Status.Paused || status === Status.Failed;
 
   const handleToggleDownload = useCallback(async () => {
@@ -58,13 +83,52 @@ export default function ActionButtons({
     [removeDownload, downloadId],
   );
 
-  const handleOpenFile = useCallback(async () => {
+  const handleRevealInFolder = useCallback(async () => {
     try {
       await revealItemInDir(filePath);
     } catch (e) {
       console.error('Failed to reveal in folder:', e);
     }
   }, [filePath]);
+
+  const handleOpenFile = useCallback(async () => {
+    try {
+      await invoke('open_download_file', { path: filePath });
+    } catch (err) {
+      toast.error('Could not open file', { description: String(err) });
+    }
+  }, [filePath]);
+
+  const handleCopyUrl = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Copied download URL');
+    } catch {
+      toast.error('Failed to copy URL');
+    }
+  }, [url]);
+
+  const handleRedownload = useCallback(async () => {
+    const s = getAppSettings();
+    try {
+      await invoke('add_new_download', {
+        url,
+        options: {
+          file_name: filename,
+          chunk_count: s.chunkCount,
+          max_retries: s.maxRetries,
+          backoff_factor: s.backoffFactor,
+          timeout_secs: s.timeoutSecs,
+          engine: s.defaultEngine,
+          aria2_path: s.aria2Path || undefined,
+          ...(s.defaultDownloadDir ? { file_path: s.defaultDownloadDir } : {}),
+        },
+      });
+      toast.success(`Redownloading ${filename}`);
+    } catch (err) {
+      toast.error('Redownload failed', { description: String(err) });
+    }
+  }, [url, filename]);
 
   return (
     <>
@@ -84,7 +148,41 @@ export default function ActionButtons({
         filename={filename}
       />
 
-      <div className="flex shrink-0 items-center gap-1">
+      <DownloadDetailsDialog
+        open={detailsOpen}
+        onOpenChange={setDetailsOpen}
+        downloadId={downloadId}
+        fileName={filename}
+      />
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        {queueId && (canMoveUp || canMoveDown) && (
+          <>
+            <Button
+              onClick={() => moveDownloadInQueue(queueId, downloadId, 'up')}
+              variant="ghost"
+              size="sm"
+              className={buttonClassName}
+              disabled={!canMoveUp}
+              aria-label="Move up in queue"
+              title="Move up in queue"
+            >
+              <ArrowUp className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              onClick={() => moveDownloadInQueue(queueId, downloadId, 'down')}
+              variant="ghost"
+              size="sm"
+              className={buttonClassName}
+              disabled={!canMoveDown}
+              aria-label="Move down in queue"
+              title="Move down in queue"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+            </Button>
+          </>
+        )}
+
         {canToggle && (
           <Button
             onClick={handleToggleDownload}
@@ -130,17 +228,64 @@ export default function ActionButtons({
         )}
 
         {canReveal && (
+          <>
+            <Button
+              onClick={handleOpenFile}
+              variant="ghost"
+              size="sm"
+              className={buttonClassName}
+              aria-label="Open file"
+              title="Open file"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              onClick={handleRevealInFolder}
+              variant="ghost"
+              size="sm"
+              className={buttonClassName}
+              aria-label="Show in folder"
+              title="Show in folder"
+            >
+              <Folder className="h-3.5 w-3.5" />
+            </Button>
+          </>
+        )}
+
+        {canRedownload && status === Status.Completed && (
           <Button
-            onClick={handleOpenFile}
+            onClick={handleRedownload}
             variant="ghost"
             size="sm"
             className={buttonClassName}
-            aria-label="Show in folder"
-            title="Show in folder"
+            aria-label="Redownload"
+            title="Redownload"
           >
-            <Folder className="h-3.5 w-3.5" />
+            <RotateCw className="h-3.5 w-3.5" />
           </Button>
         )}
+
+        <Button
+          onClick={handleCopyUrl}
+          variant="ghost"
+          size="sm"
+          className={buttonClassName}
+          aria-label="Copy URL"
+          title="Copy URL"
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </Button>
+
+        <Button
+          onClick={() => setDetailsOpen(true)}
+          variant="ghost"
+          size="sm"
+          className={buttonClassName}
+          aria-label="Details & checksum"
+          title="Details & checksum"
+        >
+          <Info className="h-3.5 w-3.5" />
+        </Button>
 
         {canRemove && (
           <Button

@@ -1,4 +1,5 @@
 const BRIDGE_BASE = 'http://127.0.0.1:17890';
+const sessionStore = chrome.storage?.session || chrome.storage?.local;
 const WAKE_COOLDOWN_MS = 10_000;
 const DOWNLOADABLE_EXTS = new Set([
   'zip',
@@ -440,7 +441,7 @@ btnBrowse.addEventListener('click', async () => {
 btnDownload.addEventListener('click', () => submitBatch(false));
 btnLater.addEventListener('click', () => submitBatch(true));
 btnCancel.addEventListener('click', () => {
-  if (batchId) chrome.storage.session.remove(`batch_${batchId}`);
+  if (batchId) sessionStore.remove(`batch_${batchId}`);
   window.close();
 });
 
@@ -457,7 +458,7 @@ async function init() {
   }
 
   const key = `batch_${batchId}`;
-  const stored = await chrome.storage.session.get(key);
+  const stored = await sessionStore.get(key);
   batchSession = stored[key];
   if (!batchSession || !Array.isArray(batchSession.items) || batchSession.items.length === 0) {
     window.close();

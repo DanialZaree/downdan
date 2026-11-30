@@ -66,6 +66,11 @@ impl DownloadActions for Registry {
     }
 
     async fn pause_download(download_id: i64) -> anyhow::Result<()> {
+        if crate::ytdlp::cancel_ytdlp_download(download_id)
+            || crate::ytdlp::is_ytdlp_download(download_id).await
+        {
+            return Ok(());
+        }
         let is_aria2 = matches!(EngineRepository::get(download_id).await.ok().flatten(), Some((e, _)) if e == "aria2");
         if is_aria2 {
             aria2::pause_download(download_id)
@@ -77,6 +82,11 @@ impl DownloadActions for Registry {
     }
 
     async fn resume_download(download_id: i64) -> anyhow::Result<()> {
+        if crate::ytdlp::is_ytdlp_download(download_id).await {
+            return crate::ytdlp::resume_ytdlp_download(download_id)
+                .await
+                .map_err(anyhow::Error::msg);
+        }
         let is_aria2 = matches!(EngineRepository::get(download_id).await.ok().flatten(), Some((e, _)) if e == "aria2");
         if is_aria2 {
             aria2::resume_download(download_id)
@@ -89,6 +99,7 @@ impl DownloadActions for Registry {
 
     async fn remove_download(download_id: i64, remove_file: bool) -> anyhow::Result<()> {
         crate::manager::cancel_scheduled_download(download_id);
+        crate::ytdlp::cancel_ytdlp_download(download_id);
         let is_aria2 = matches!(EngineRepository::get(download_id).await.ok().flatten(), Some((e, _)) if e == "aria2");
         if is_aria2 {
             return aria2::remove_download(download_id, remove_file)

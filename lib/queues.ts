@@ -1,10 +1,18 @@
 'use client';
 
+import type { PostDownloadAction } from './app-settings';
+
 export interface DownloadQueue {
   id: string;
   name: string;
   createdAt: number;
   downloadIds: number[];
+  maxConcurrent: number;
+  running: boolean;
+  scheduleEnabled: boolean;
+  startTime: string;
+  stopTime: string;
+  postAction: PostDownloadAction;
 }
 
 export type UrlItemCategory =
@@ -44,6 +52,18 @@ function readStoredQueues(): DownloadQueue[] {
         downloadIds: Array.isArray(q.downloadIds)
           ? q.downloadIds.filter((id: unknown) => typeof id === 'number')
           : [],
+        maxConcurrent: Math.max(1, Math.min(16, Number(q.maxConcurrent) || 2)),
+        running: Boolean(q.running),
+        scheduleEnabled: Boolean(q.scheduleEnabled),
+        startTime: typeof q.startTime === 'string' && q.startTime ? q.startTime : '02:00',
+        stopTime: typeof q.stopTime === 'string' && q.stopTime ? q.stopTime : '07:00',
+        postAction:
+          q.postAction === 'notify' ||
+          q.postAction === 'quit' ||
+          q.postAction === 'sleep' ||
+          q.postAction === 'shutdown'
+            ? q.postAction
+            : 'none',
       }));
   } catch {
     return [];
@@ -72,9 +92,41 @@ export function createQueue(name: string): DownloadQueue {
     name: trimmed,
     createdAt: Date.now(),
     downloadIds: [],
+    maxConcurrent: 2,
+    running: false,
+    scheduleEnabled: false,
+    startTime: '02:00',
+    stopTime: '07:00',
+    postAction: 'none',
   };
   writeStoredQueues([...queues, created]);
   return created;
+}
+
+export function updateQueue(
+  id: string,
+  patch: Partial<Omit<DownloadQueue, 'id' | 'createdAt'>>,
+): void {
+  const queues = readStoredQueues().map((q) => (q.id === id ? { ...q, ...patch } : q));
+  writeStoredQueues(queues);
+}
+
+export function moveDownloadInQueue(
+  queueId: string,
+  downloadId: number,
+  direction: 'up' | 'down',
+): void {
+  const queues = readStoredQueues().map((q) => {
+    if (q.id !== queueId) return q;
+    const ids = [...q.downloadIds];
+    const idx = ids.indexOf(downloadId);
+    if (idx === -1) return q;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= ids.length) return q;
+    [ids[idx], ids[swapIdx]] = [ids[swapIdx], ids[idx]];
+    return { ...q, downloadIds: ids };
+  });
+  writeStoredQueues(queues);
 }
 
 export function deleteQueue(id: string): void {

@@ -1,15 +1,25 @@
 use std::{path::Path, sync::Arc};
 
+use serde::Serialize;
 use tauri::Manager;
 
 use crate::{
     aria2::{self, Aria2StatusInfo},
+    checksum::{self, FileChecksumDto},
     dispatch,
     engine::EngineState,
     manager::{BatchResult, DownloadOptions, DownloadsManager},
-    models::Download,
-    repository::download::DownloadRepository,
+    models::{Download, DownloadChunk},
+    repository::{chunk::ChunkRepository, download::DownloadRepository, engine::EngineRepository},
+    ytdlp::{self, VideoProbeInfo, YtdlpStatusInfo},
 };
+
+#[derive(Debug, Serialize)]
+pub struct DownloadDetailsDto {
+    pub download: Download,
+    pub engine: String,
+    pub chunks: Vec<DownloadChunk>,
+}
 
 const DISABLED_STARTUP_MARKER: &str = "autostart_user_disabled";
 
@@ -403,4 +413,133 @@ pub fn resume_download(id: i64) {
 #[tauri::command]
 pub fn remove_download(id: i64, remove_file: bool) {
     let _ = dispatch!(registry, RemoveDownload, (id, remove_file));
+}
+
+#[tauri::command]
+pub async fn open_download_file(path: String) -> Result<(), String> {
+    launch_installer(path).await
+}
+
+#[tauri::command]
+pub async fn get_download_details(id: i64) -> Result<DownloadDetailsDto, String> {
+    let download = DownloadRepository::find(id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let engine = EngineRepository::get(id)
+        .await
+        .ok()
+        .flatten()
+        .map(|(e, _)| e)
+        .unwrap_or_else(|| "native".to_string());
+    let chunks = ChunkRepository::find_all(id).await.unwrap_or_default();
+    Ok(DownloadDetailsDto {
+        download,
+        engine,
+        chunks,
+    })
+}
+
+#[tauri::command]
+pub async fn compute_file_checksum(path: String) -> Result<FileChecksumDto, String> {
+    let clean = path.trim_start_matches(r"\\?\");
+    checksum::compute_checksums(Path::new(clean)).await
+}
+
+#[tauri::command]
+pub async fn set_global_speed_limit(limit_kbps: u64) -> Result<(), String> {
+    crate::manager::bandwidth::set_user_global_limit_bps(limit_kbps.saturating_mul(1024));
+    aria2::set_global_speed_limit(limit_kbps).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn execute_post_download_action(
+    app: tauri::AppHandle,
+    action: String,
+) -> Result<(), String> {
+    match action.trim().to_ascii_lowercase().as_str() {
+        "quit" => {
+            app.exit(0);
+            Ok(())
+        }
+        "sleep" => {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                std::process::Command::new("rundll32.exe")
+                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                std::process::Command::new("pmset")
+                    .args(["sleepnow"])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                std::process::Command::new("systemctl")
+                    .args(["suspend"])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        "shutdown" => {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                std::process::Command::new("shutdown")
+                    .args(["/s", "/t", "0"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                std::process::Command::new("osascript")
+                    .args(["-e", "tell app \"System Events\" to shut down"])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                std::process::Command::new("systemctl")
+                    .args(["poweroff"])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub async fn check_ytdlp_status(custom_path: Option<String>) -> YtdlpStatusInfo {
+    ytdlp::check_status(custom_path).await
+}
+
+#[tauri::command]
+pub async fn probe_video_formats(
+    url: String,
+    custom_path: Option<String>,
+) -> Result<VideoProbeInfo, String> {
+    ytdlp::probe_formats(url, custom_path).await
+}
+
+#[tauri::command]
+pub async fn download_video_with_ytdlp(
+    url: String,
+    format_id: String,
+    title: Option<String>,
+    save_dir: Option<String>,
+    custom_path: Option<String>,
+) -> Result<i64, String> {
+    ytdlp::start_ytdlp_download(url, format_id, title, save_dir, custom_path).await
 }
