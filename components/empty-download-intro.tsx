@@ -1,10 +1,10 @@
-import { Download } from 'lucide-react';
+import { BrandLogo } from './brand-logo';
 
 export function EmptyDownloadsIntro() {
   return (
     <div className="flex flex-col items-center py-20 text-center">
-      <div className="bg-card border-border text-muted-foreground grid h-11 w-11 place-items-center rounded-xl border">
-        <Download className="h-5 w-5" />
+      <div className="bg-card border-border text-foreground grid h-11 w-11 place-items-center rounded-xl border">
+        <BrandLogo className="h-5 w-5" />
       </div>
       <h3 className="text-foreground mt-3 text-sm font-medium">No downloads yet</h3>
       <p className="text-muted-foreground mt-1 max-w-xs text-xs leading-relaxed">

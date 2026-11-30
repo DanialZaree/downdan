@@ -21,6 +21,7 @@ import { checkForAppUpdates, UPDATE_STATUS_EVENT, type UpdateCheckResult } from 
 import { cn } from '@/lib/utils';
 import { iconForMime, labelForMime } from '@/utils/mime-utils';
 
+import { BrandLogo } from './brand-logo';
 import { useDownloads } from './download-context';
 
 export default function AppSidebar() {
@@ -139,7 +140,16 @@ export default function AppSidebar() {
   return (
     <Sidebar className="border-none">
       <SidebarContent className="flex flex-col px-2">
-        <SidebarGroup className="pt-10 pb-1">
+        <div className="flex items-center gap-2 px-2.5 pt-9 pb-1">
+          <div className="bg-foreground text-background grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md">
+            <BrandLogo className="h-3.5 w-3.5" />
+          </div>
+          <span className="text-foreground text-[13.5px] font-semibold tracking-tight">
+            danDown
+          </span>
+        </div>
+
+        <SidebarGroup className="pt-2 pb-1">
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>

@@ -1,92 +1,83 @@
 <p align="center">
-  <img src="./docs/logo.png" alt="danDown Logo" width="128"/>
+  <img src="./public/logo.png" alt="danDown Logo" width="112" />
 </p>
 
-<h1 align="center">danDown 🦀 ⬇️</h1>
+<h1 align="center">danDown</h1>
 
 <p align="center">
-  <b>A blazing-fast, crash-resistant, and extensible download manager built with Rust + Tauri.</b>
+  <b>A fast, crash-resistant desktop download manager and browser integration built with Rust, Tauri, Next.js, and bundled aria2c.</b>
 </p>
 
 <p align="center">
   <a href="https://github.com/DanialZaree/downdan/releases">
-    <img src="https://img.shields.io/github/v/release/DanialZaree/downdan" alt="Release">
+    <img src="https://img.shields.io/github/v/release/DanialZaree/downdan" alt="Release" />
   </a>
   <a href="https://github.com/DanialZaree/downdan/stargazers">
-    <img src="https://img.shields.io/github/stars/DanialZaree/downdan" alt="Stars">
+    <img src="https://img.shields.io/github/stars/DanialZaree/downdan" alt="Stars" />
   </a>
   <a href="https://github.com/DanialZaree/downdan/issues">
-    <img src="https://img.shields.io/github/issues/DanialZaree/downdan" alt="Issues">
+    <img src="https://img.shields.io/github/issues/DanialZaree/downdan" alt="Issues" />
   </a>
-  <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/DanialZaree/downdan" alt="License">
+  <a href="LICENSE-MIT">
+    <img src="https://img.shields.io/github/license/DanialZaree/downdan" alt="License" />
   </a>
 </p>
 
 ---
 
-## 🚀 Features
+## Features
 
-- ⚡ **Parallel & Chunked Downloads** – maximize bandwidth with multi-threaded chunks
-- 🔄 **Resumable Downloads** – pick up exactly where you left off, even after crashes
-- 🌍 **Proxy Support** – HTTP/SOCKS5 proxies for privacy and flexibility
-- 🛡 **Crash Safety + Data Integrity** – database-backed progress tracking
-- ♻ **Automatic Retry** – smart reconnection with exponential backoff
-- 🔌 **Modular Architecture** – future-ready for BitTorrent, plugins, and extensions
-- 🖥 **Cross-Platform UI** – minimal, modern interface built with Tauri + TailwindCSS
+- **Dual-Engine Downloads** — multi-threaded chunked Rust engine alongside bundled `aria2c` supporting HTTP/HTTPS, FTP/SFTP, Magnet links, and `.torrent` files.
+- **Named Download Queues & Smart Batch Import** — organize downloads into custom queues and paste random text, Markdown, or copied rich HTML links to extract, filter, and batch-queue URLs.
+- **Background Browser Extension (`browser-extension/`)** — automatic download interception, IDM-style capture dialog, left-click selection pill for multi-link downloads, floating video/audio stream button, and redirected/signed CDN filename detection.
+- **Live Telemetry & Crash-Safe Persistence** — real-time Internet & Disk I/O chart, SQLite-backed resumable state, automatic retry with exponential backoff, proxy/auth/custom header/cookie support, speed limits, and scheduled downloads.
+- **Tray Background Mode, Auto-Startup & Online Updater** — minimizes cleanly to the system tray, optionally starts with your OS, and checks GitHub Releases for new versions in-app.
 
 ---
 
-## 📦 Installation
+## Installation
 
-Download the latest version of danDown for your operating system from the **[Releases](https://github.com/DanialZaree/downdan/releases)** page.
+Download the latest release from the **[Releases](https://github.com/DanialZaree/downdan/releases)** page:
 
-1. Go to the [Releases page](https://github.com/DanialZaree/downdan/releases).
-2. Find the latest release at the top.
-3. Download the installer or archive for your platform:
-   - **Windows** – `.msi` or `.exe`
-   - **macOS** – `.dmg`
-   - **Linux** – `.AppImage` or `.deb`
-4. Install and run danDown 🚀
+1. Open the [Releases page](https://github.com/DanialZaree/downdan/releases).
+2. Download the installer or package for your OS:
+   - **Windows** — `.exe` or `.msi`
+   - **macOS** — `.dmg`
+   - **Linux** — `.AppImage`, `.deb`, or `.rpm`
+3. Install and launch **danDown**.
 
----
+### macOS Gatekeeper Note (Unsigned App)
 
-### 🖥 macOS Gatekeeper Fix (Unsigned App)
-
-danDown is not code-signed (due to sanctions), so macOS may block it with an **"App is damaged or can’t be opened"** warning.  
-danDown is open-source — you can review the code and build it yourself if you prefer.
-
-To run it:
-
-1. Move `danDown.app` to **Applications**
-2. Open **Terminal** and run:
+Because the app is not Apple-notarized, macOS may report that the app cannot be opened. After moving `danDown (Beta).app` to `/Applications`, run:
 
 ```bash
-  xattr -r -d com.apple.quarantine /Applications/danDown\ \(Beta\).app
+xattr -r -d com.apple.quarantine /Applications/danDown\ \(Beta\).app
 ```
 
----
+### Windows SmartScreen Note
 
-### 🪟 Windows SmartScreen Warning
-
-Windows may show a **SmartScreen** warning because danDown is unsigned.  
-To run it:
-
-1. Click **More info**
-2. Click **Run anyway**
+Windows may show a **SmartScreen** prompt for unsigned installers. Click **More info** and then **Run anyway**.
 
 ---
 
-## 🛠 Build from Source
+## Browser Extension Setup (Chrome / Edge)
+
+1. Open `chrome://extensions` (or `edge://extensions`).
+2. Enable **Developer mode**.
+3. Click **Load unpacked** and select the `browser-extension/` directory from this repository (or use **Open Extension Folder** in **danDown → Settings**).
+
+---
+
+## Build from Source
 
 ### Prerequisites
 
 - **Rust (stable)** & `cargo`
 - **Node.js 18+** and **pnpm**
-- **Tauri prerequisites**
-  - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
+- **Tauri v2 prerequisites**:
   - **Windows**: Visual Studio Build Tools (MSVC) + WebView2 Runtime
-  - **Linux**: GTK/WebKitGTK and bundling deps (e.g., `libwebkit2gtk-4.0-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`)
+  - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
+  - **Linux**: GTK/WebKitGTK and bundling deps (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`)
 
 ### Clone & Install
 
@@ -96,45 +87,33 @@ cd downdan
 pnpm install
 ```
 
-### Development (hot reload)
-
-Use Tauri dev to run the desktop app with the frontend dev server:
+### Development
 
 ```bash
 pnpm tauri dev
-#or
+# or
 pnpm dev:all
 ```
 
-### Release build (desktop binaries)
-
-Build a production bundle for your OS:
+### Release Build
 
 ```bash
 pnpm tauri build
 ```
 
-Artifacts will be in:
-
-```
-src-tauri/target/release/bundle/**
-```
+Built installers and packages are output under `src-tauri/target/release/bundle/`.
 
 ---
 
-## 📸 Screenshots
+## Architecture
 
-<p align="center">
-  <img src="./docs/screenshot.png" width="700" alt="danDown UI Screenshot"/>
-</p>
+- **Rust + Tokio** — async chunked HTTP downloader, local browser bridge (`127.0.0.1:17890`), tray lifecycle, and bundled `aria2c` sidecar controller.
+- **Tauri v2** — lightweight native desktop shell, OS integration, and capability security.
+- **Next.js + Tailwind CSS + shadcn/ui** — desktop UI with live SVG speed/disk telemetry and queue management.
+- **SQLite (`sqlx`)** — persistent state and chunk tracking across restarts.
 
 ---
 
-## 🏗 Architecture
+## License
 
-danDown is built with a modern, modular architecture:
-
-- **Rust** + **Tokio** – high-performance, memory-safe backend with powerful async networking
-- **Tauri** – secure & lightweight cross-platform desktop framework
-- **Next.js** + **ShadCN UI** – fast, component-driven frontend with beautiful and consistent design
-- **SQLite** – reliable, crash-safe database for download progress tracking
+Dual-licensed under **[MIT](LICENSE-MIT)** or **[Apache-2.0](LICENSE-APACHE)**.

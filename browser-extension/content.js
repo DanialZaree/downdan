@@ -367,7 +367,7 @@
       </style>
       <div class="pill" id="dd-sel-pill">
         <button class="act" id="dd-sel-main" type="button">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          <svg width="12" height="12" viewBox="0 0 200 200" fill="none"><path d="M0 99.329L100 200L200 99.329L101.333 99.329L200 0L0 0L98.667 99.329L0 99.329Z" fill-rule="evenodd" clip-rule="evenodd" fill="currentColor"/></svg>
           <span>${isSingle ? 'Download with danDown' : `Download ${labelCount} link${labelCount === 1 ? '' : 's'}`}</span>
         </button>
         ${
@@ -668,7 +668,7 @@
       <div class="wrap">
         <div class="pill">
           <button class="main-btn" id="dd-primary">
-            <span class="icon">↓</span>
+            <span class="icon"><svg width="11" height="11" viewBox="0 0 200 200" fill="none"><path d="M0 99.329L100 200L200 99.329L101.333 99.329L200 0L0 0L98.667 99.329L0 99.329Z" fill-rule="evenodd" clip-rule="evenodd" fill="currentColor"/></svg></span>
             <span>Download with danDown</span>
             ${currentItems.length > 1 ? `<span class="count">${currentItems.length}</span>` : ''}
           </button>
