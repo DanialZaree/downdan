@@ -239,11 +239,10 @@ pub async fn open_extension_folder(app: tauri::AppHandle) -> Result<String, Stri
     Ok(cleaned)
 }
 
-#[tauri::command]
-pub async fn launch_installer(path: String) -> Result<(), String> {
-    let target = Path::new(&path);
+fn spawn_os_open(path: &str) -> Result<(), String> {
+    let target = Path::new(path);
     if !target.is_file() {
-        return Err(format!("Installer file not found: {path}"));
+        return Err(format!("File not found: {path}"));
     }
     let cleaned = path.trim_start_matches(r"\\?\").to_string();
     #[cfg(target_os = "windows")]
@@ -270,6 +269,34 @@ pub async fn launch_installer(path: String) -> Result<(), String> {
             .spawn()
             .map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn launch_installer(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let is_win_installer = cfg!(target_os = "windows")
+        && Path::new(&path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "exe" | "msi"));
+
+    if is_win_installer {
+        if let Some(engine_state) = app.try_state::<Arc<EngineState>>() {
+            engine_state.shutdown_gracefully().await;
+        }
+        aria2::shutdown().await;
+    }
+
+    spawn_os_open(&path)?;
+
+    if is_win_installer {
+        let app_for_exit = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            app_for_exit.exit(0);
+        });
+    }
+
     Ok(())
 }
 
@@ -417,7 +444,7 @@ pub fn remove_download(id: i64, remove_file: bool) {
 
 #[tauri::command]
 pub async fn open_download_file(path: String) -> Result<(), String> {
-    launch_installer(path).await
+    spawn_os_open(&path)
 }
 
 #[tauri::command]

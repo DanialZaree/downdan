@@ -33,7 +33,7 @@ export async function getCurrentAppVersion(): Promise<string> {
   } catch {
     // Fallback outside Tauri runtime
   }
-  return '0.1.9';
+  return '0.1.10';
 }
 
 export function compareSemver(a: string, b: string): number {
@@ -152,6 +152,31 @@ export async function checkForAppUpdates(options?: {
   const res = await fetch(GITHUB_LATEST_RELEASE_API, {
     headers: { Accept: 'application/vnd.github+json' },
   });
+  if (res.status === 404) {
+    const fallback: UpdateCheckResult = {
+      currentVersion,
+      latestVersion: currentVersion,
+      hasUpdate: false,
+      releaseUrl: GITHUB_RELEASES_PAGE,
+      releaseNotes: '',
+      publishedAt: null,
+      asset: null,
+    };
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(
+          SESSION_CACHE_KEY,
+          JSON.stringify({ ts: Date.now(), data: fallback }),
+        );
+        window.dispatchEvent(
+          new CustomEvent<UpdateCheckResult>(UPDATE_STATUS_EVENT, { detail: fallback }),
+        );
+      } catch {
+        // ignore sessionStorage write issues
+      }
+    }
+    return fallback;
+  }
   if (!res.ok) {
     throw new Error(`GitHub Releases returned HTTP ${res.status}`);
   }

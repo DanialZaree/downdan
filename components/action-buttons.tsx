@@ -10,10 +10,11 @@ import {
   Folder,
   Info,
   Link2,
+  MoreHorizontal,
   Pause,
   Play,
   RotateCw,
-  X,
+  Trash2,
 } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
@@ -27,6 +28,13 @@ import { DownloadDetailsDialog } from './download-details-dialog';
 import { RefreshUrlDialog } from './refresh-url-dialog';
 import { Status } from './types';
 import { Button } from './ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu';
 
 const buttonClassName =
   'h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-white/[0.06] rounded-md transition-colors';
@@ -183,51 +191,7 @@ export default function ActionButtons({
           </>
         )}
 
-        {canToggle && (
-          <Button
-            onClick={handleToggleDownload}
-            variant="ghost"
-            size="sm"
-            className={buttonClassName}
-            disabled={isResumeDisabled}
-            aria-label={status === Status.Paused ? 'Resume' : 'Pause'}
-            title={status === Status.Paused ? 'Resume' : 'Pause'}
-          >
-            {status === Status.Paused ? (
-              <Play className="h-3.5 w-3.5" />
-            ) : (
-              <Pause className="h-3.5 w-3.5" />
-            )}
-          </Button>
-        )}
-
-        {canRetry && (
-          <Button
-            onClick={handleToggleDownload}
-            variant="ghost"
-            size="sm"
-            className={buttonClassName}
-            aria-label="Retry"
-            title="Retry"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
-          </Button>
-        )}
-
-        {canRefreshUrl && (
-          <Button
-            onClick={() => setRefreshOpen(true)}
-            variant="ghost"
-            size="sm"
-            className={buttonClassName}
-            aria-label="Refresh expired URL"
-            title="Refresh expired URL"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-          </Button>
-        )}
-
-        {canReveal && (
+        {canReveal ? (
           <>
             <Button
               onClick={handleOpenFile}
@@ -250,55 +214,82 @@ export default function ActionButtons({
               <Folder className="h-3.5 w-3.5" />
             </Button>
           </>
-        )}
-
-        {canRedownload && status === Status.Completed && (
+        ) : canToggle ? (
           <Button
-            onClick={handleRedownload}
+            onClick={handleToggleDownload}
             variant="ghost"
             size="sm"
             className={buttonClassName}
-            aria-label="Redownload"
-            title="Redownload"
+            disabled={isResumeDisabled}
+            aria-label={status === Status.Paused ? 'Resume' : 'Pause'}
+            title={status === Status.Paused ? 'Resume' : 'Pause'}
+          >
+            {status === Status.Paused ? (
+              <Play className="h-3.5 w-3.5" />
+            ) : (
+              <Pause className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        ) : canRetry ? (
+          <Button
+            onClick={handleToggleDownload}
+            variant="ghost"
+            size="sm"
+            className={buttonClassName}
+            aria-label="Retry"
+            title="Retry"
           >
             <RotateCw className="h-3.5 w-3.5" />
           </Button>
-        )}
+        ) : null}
 
-        <Button
-          onClick={handleCopyUrl}
-          variant="ghost"
-          size="sm"
-          className={buttonClassName}
-          aria-label="Copy URL"
-          title="Copy URL"
-        >
-          <Copy className="h-3.5 w-3.5" />
-        </Button>
-
-        <Button
-          onClick={() => setDetailsOpen(true)}
-          variant="ghost"
-          size="sm"
-          className={buttonClassName}
-          aria-label="Details & checksum"
-          title="Details & checksum"
-        >
-          <Info className="h-3.5 w-3.5" />
-        </Button>
-
-        {canRemove && (
-          <Button
-            onClick={() => setConfirmOpen(true)}
-            variant="ghost"
-            size="sm"
-            className={`${buttonClassName} hover:bg-red-500/10 hover:text-red-400`}
-            aria-label="Remove"
-            title="Remove"
-          >
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={buttonClassName}
+              aria-label="More actions"
+              title="More actions"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44 text-xs">
+            <DropdownMenuItem onClick={() => setDetailsOpen(true)}>
+              <Info className="mr-2 h-3.5 w-3.5" />
+              Details & Checksum
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={handleCopyUrl}>
+              <Copy className="mr-2 h-3.5 w-3.5" />
+              Copy Download URL
+            </DropdownMenuItem>
+            {canRefreshUrl && (
+              <DropdownMenuItem onClick={() => setRefreshOpen(true)}>
+                <Link2 className="mr-2 h-3.5 w-3.5" />
+                Refresh Expired URL
+              </DropdownMenuItem>
+            )}
+            {canRedownload && (
+              <DropdownMenuItem onClick={handleRedownload}>
+                <RotateCw className="mr-2 h-3.5 w-3.5" />
+                Redownload
+              </DropdownMenuItem>
+            )}
+            {canRemove && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => setConfirmOpen(true)}
+                  className="text-red-400 focus:text-red-300"
+                >
+                  <Trash2 className="mr-2 h-3.5 w-3.5" />
+                  Remove
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </>
   );

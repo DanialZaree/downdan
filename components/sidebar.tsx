@@ -21,7 +21,6 @@ import { checkForAppUpdates, UPDATE_STATUS_EVENT, type UpdateCheckResult } from 
 import { cn } from '@/lib/utils';
 import { iconForMime, labelForMime } from '@/utils/mime-utils';
 
-import { BrandLogo } from './brand-logo';
 import { useDownloads } from './download-context';
 
 export default function AppSidebar() {
@@ -140,16 +139,7 @@ export default function AppSidebar() {
   return (
     <Sidebar className="border-none">
       <SidebarContent className="flex flex-col px-2">
-        <div className="flex items-center gap-2 px-2.5 pt-9 pb-1">
-          <div className="bg-foreground text-background grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md">
-            <BrandLogo className="h-3.5 w-3.5" />
-          </div>
-          <span className="text-foreground text-[13.5px] font-semibold tracking-tight">
-            danDown
-          </span>
-        </div>
-
-        <SidebarGroup className="pt-2 pb-1">
+        <SidebarGroup className="pt-3 pb-1">
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -355,23 +345,12 @@ export default function AppSidebar() {
                       <SettingsIcon className="h-4 w-4 shrink-0" />
                       <span className="font-medium">Settings</span>
                     </div>
-                    <span
-                      className={cn(
-                        'h-1.5 w-1.5 rounded-full',
-                        bridgeOnline === true
-                          ? 'bg-emerald-400'
-                          : bridgeOnline === false
-                            ? 'bg-amber-400/80'
-                            : 'bg-muted-foreground/40',
-                      )}
-                      title={
-                        bridgeOnline === true
-                          ? 'Extension bridge connected'
-                          : bridgeOnline === false
-                            ? 'Extension bridge offline'
-                            : 'Checking bridge'
-                      }
-                    />
+                    {bridgeOnline === false && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-amber-400/90"
+                        title="Extension bridge offline"
+                      />
+                    )}
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

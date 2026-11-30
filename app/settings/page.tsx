@@ -94,7 +94,7 @@ export default function SettingsPage() {
   const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('5');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
 
-  const [currentVersion, setCurrentVersion] = useState('0.1.9');
+  const [currentVersion, setCurrentVersion] = useState('0.1.10');
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -541,13 +541,19 @@ export default function SettingsPage() {
 
           <SettingRow
             title="Custom aria2c path"
-            description={aria2Status?.binary_path || 'Bundled sidecar'}
+            description={
+              settings.aria2Path
+                ? settings.aria2Path
+                : aria2Status?.available
+                  ? 'Using bundled aria2c sidecar'
+                  : aria2Status?.message || 'Bundled sidecar'
+            }
           >
             <Input
               id="aria2-path"
               value={settings.aria2Path}
               onChange={(e) => updateSettings({ aria2Path: e.target.value })}
-              placeholder={aria2Status?.binary_path || 'Auto-detect'}
+              placeholder="Default (bundled)"
               className="h-8 w-52 font-mono text-xs"
             />
             <Button
@@ -844,13 +850,19 @@ export default function SettingsPage() {
         <div className="bg-card border-border divide-border divide-y rounded-xl border">
           <SettingRow
             title="Custom yt-dlp path"
-            description={ytdlpStatus?.binary_path || ytdlpStatus?.message || 'Auto-detect on PATH'}
+            description={
+              settings.ytdlpPath
+                ? settings.ytdlpPath
+                : ytdlpStatus?.available
+                  ? 'Detected automatically on PATH'
+                  : ytdlpStatus?.message || 'Auto-detect on PATH'
+            }
           >
             <Input
               id="ytdlp-path"
               value={settings.ytdlpPath}
               onChange={(e) => updateSettings({ ytdlpPath: e.target.value })}
-              placeholder={ytdlpStatus?.binary_path || 'Auto-detect'}
+              placeholder="Default (auto-detect)"
               className="h-8 w-52 font-mono text-xs"
             />
             <Button

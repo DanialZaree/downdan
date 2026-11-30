@@ -27,6 +27,13 @@ import { QueueSettingsDialog } from '@/components/queue-settings-dialog';
 import { StatusFooter } from '@/components/status-footer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { getAppSettings, syncSettingsToBridge } from '@/lib/app-settings';
 import { assignDownloadsToQueue, updateQueue } from '@/lib/queues';
 
@@ -169,7 +176,6 @@ export default function Page() {
       );
     });
 
-    // Preserve explicit queue order when viewing a queue under default "recent" sort
     if (activeQueue && sortBy === 'recent') {
       return visible;
     }
@@ -233,15 +239,25 @@ export default function Page() {
     return { active, paused, completed, failed };
   }, [filteredDownloads]);
 
-  const summaryParts = useMemo(() => {
-    const parts: string[] = [];
-    if (activeQueue) parts.push(activeQueue.name);
-    parts.push(`${filteredDownloads.length} total`);
-    if (stats.active > 0) parts.push(`${stats.active} active`);
-    if (stats.paused > 0) parts.push(`${stats.paused} paused`);
-    if (stats.completed > 0) parts.push(`${stats.completed} completed`);
-    return parts.join(' · ');
-  }, [activeQueue, filteredDownloads.length, stats.active, stats.paused, stats.completed]);
+  const filterTabs = useMemo(() => {
+    const items: { key: StatusFilter; label: string; count?: number }[] = [
+      { key: 'all', label: 'All', count: filteredDownloads.length },
+      { key: 'active', label: 'Active', count: stats.active },
+      { key: 'paused', label: 'Paused', count: stats.paused },
+      { key: 'completed', label: 'Done', count: stats.completed },
+    ];
+    if (stats.failed > 0 || statusFilter === 'failed') {
+      items.push({ key: 'failed', label: 'Failed', count: stats.failed });
+    }
+    return items;
+  }, [
+    filteredDownloads.length,
+    stats.active,
+    stats.paused,
+    stats.completed,
+    stats.failed,
+    statusFilter,
+  ]);
 
   const handleToggleSelect = (id: number, shiftKey: boolean) => {
     setSelectedIds((prev) => {
@@ -352,7 +368,7 @@ export default function Page() {
           </div>
         )}
 
-        <div className="bg-background/95 sticky top-0 z-20 space-y-2 pb-1 backdrop-blur-sm">
+        <div className="bg-background/95 sticky top-0 z-20 space-y-2.5 pb-1 backdrop-blur-sm">
           <DownloadBar
             setUrl={setUrl}
             url={url}
@@ -362,61 +378,118 @@ export default function Page() {
 
           {(filteredDownloads.length > 0 || activeQueue) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
-                <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" />
-                <Input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search filename or URL…"
-                  className="bg-card border-border h-7 pr-7 pl-8 text-xs"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2"
-                    aria-label="Clear search"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
+              <div className="bg-card border-border inline-flex h-7 items-center gap-0.5 rounded-lg border p-0.5">
+                {filterTabs.map(({ key, label, count }) => {
+                  const active = statusFilter === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setStatusFilter(key)}
+                      className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'bg-white text-black shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      {count !== undefined && count > 0 && (
+                        <span
+                          className={`text-[10px] tabular-nums ${
+                            active ? 'text-black/70' : 'text-muted-foreground/70'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    ['all', 'All'],
-                    ['active', `Active (${stats.active})`],
-                    ['paused', `Paused (${stats.paused})`],
-                    ['completed', `Done (${stats.completed})`],
-                    ['failed', `Failed (${stats.failed})`],
-                  ] as [StatusFilter, string][]
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setStatusFilter(key)}
-                    className={`h-6 rounded-md px-2 text-[11px] font-medium transition-colors ${
-                      statusFilter === key
-                        ? 'bg-white text-black'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="relative w-40 sm:w-48">
+                  <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" />
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter downloads…"
+                    className="bg-card border-border h-7 pr-7 pl-8 text-xs"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2"
+                      aria-label="Clear search"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
 
-                <select
-                  aria-label="Sort downloads"
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as SortKey)}
-                  className="bg-card border-border text-muted-foreground ml-1 h-6 rounded-md border px-2 text-[11px] outline-none"
-                >
-                  <option value="recent">{activeQueue ? 'Queue order' : 'Recent'}</option>
-                  <option value="name">Name</option>
-                  <option value="size">Size</option>
-                  <option value="progress">Progress</option>
-                </select>
+                <Select value={sortBy} onValueChange={(v) => setSortBy(v as SortKey)}>
+                  <SelectTrigger
+                    aria-label="Sort downloads"
+                    className="bg-card border-border !h-7 w-[114px] px-2.5 text-xs"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end" className="text-xs">
+                    <SelectItem value="recent" className="text-xs">
+                      {activeQueue ? 'Queue order' : 'Recent'}
+                    </SelectItem>
+                    <SelectItem value="name" className="text-xs">
+                      Name
+                    </SelectItem>
+                    <SelectItem value="size" className="text-xs">
+                      Size
+                    </SelectItem>
+                    <SelectItem value="progress" className="text-xs">
+                      Progress
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+
+                {stats.active > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                    onClick={handlePauseAll}
+                    title="Pause all active downloads"
+                  >
+                    <Pause className="mr-1 h-3 w-3" />
+                    Pause all
+                  </Button>
+                )}
+                {stats.paused > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                    onClick={handleResumeAll}
+                    title="Resume all paused downloads"
+                  >
+                    <Play className="mr-1 h-3 w-3" />
+                    Resume all
+                  </Button>
+                )}
+                {stats.completed > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
+                    onClick={handleClearCompleted}
+                    title="Remove completed items from list"
+                  >
+                    <Trash2 className="mr-1 h-3 w-3" />
+                    Clear done
+                  </Button>
+                )}
               </div>
             </div>
           )}
@@ -527,25 +600,29 @@ export default function Page() {
                 <Pause className="mr-1 h-3 w-3" /> Pause
               </Button>
               {queues.length > 0 && (
-                <select
-                  aria-label="Move selected to queue"
+                <Select
                   value={bulkQueueTarget}
-                  onChange={(e) => {
-                    const qid = e.target.value;
+                  onValueChange={(qid) => {
                     if (!qid) return;
                     assignDownloadsToQueue(qid, Array.from(selectedIds));
                     toast.success(`Added ${selectedIds.size} item(s) to queue`);
                     setBulkQueueTarget('');
                   }}
-                  className="bg-input border-border text-foreground h-7 rounded border px-2 text-xs outline-none"
                 >
-                  <option value="">Move to queue…</option>
-                  {queues.map((q) => (
-                    <option key={q.id} value={q.id}>
-                      {q.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    aria-label="Move selected to queue"
+                    className="bg-input border-border !h-7 w-36 px-2 text-xs"
+                  >
+                    <SelectValue placeholder="Move to queue…" />
+                  </SelectTrigger>
+                  <SelectContent className="text-xs">
+                    {queues.map((q) => (
+                      <SelectItem key={q.id} value={q.id} className="text-xs">
+                        {q.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               )}
               <Button
                 type="button"
@@ -571,51 +648,6 @@ export default function Page() {
               >
                 <Trash2 className="mr-1 h-3 w-3" /> Remove
               </Button>
-            </div>
-          </div>
-        )}
-
-        {(ordered.length > 0 || activeQueue) && (
-          <div className="flex items-center justify-between px-0.5 text-xs">
-            <span className="text-muted-foreground tabular-nums">{summaryParts}</span>
-
-            <div className="flex items-center gap-1">
-              {stats.active > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
-                  onClick={handlePauseAll}
-                >
-                  <Pause className="mr-1 h-3 w-3" />
-                  Pause all
-                </Button>
-              )}
-              {stats.paused > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
-                  onClick={handleResumeAll}
-                >
-                  <Play className="mr-1 h-3 w-3" />
-                  Resume all
-                </Button>
-              )}
-              {stats.completed > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-foreground h-7 px-2 text-xs"
-                  onClick={handleClearCompleted}
-                >
-                  <Trash2 className="mr-1 h-3 w-3" />
-                  Clear completed
-                </Button>
-              )}
             </div>
           </div>
         )}
@@ -650,6 +682,7 @@ export default function Page() {
                     <DownloadItem
                       download={item}
                       selected={selectedIds.has(item.id)}
+                      selectionMode={selectedIds.size > 0}
                       onToggleSelect={handleToggleSelect}
                       queueId={inQueueOrder ? activeQueue?.id : null}
                       canMoveUp={inQueueOrder && idx > 0}

@@ -13,6 +13,7 @@ import type { DownloadType } from './types';
 function DownloadItem({
   download,
   selected = false,
+  selectionMode = false,
   onToggleSelect,
   queueId,
   canMoveUp,
@@ -20,6 +21,7 @@ function DownloadItem({
 }: {
   download: DownloadType;
   selected?: boolean;
+  selectionMode?: boolean;
   onToggleSelect?: (id: number, shiftKey: boolean) => void;
   queueId?: string | null;
   canMoveUp?: boolean;
@@ -33,23 +35,33 @@ function DownloadItem({
         ? `${(download.downloaded_bytes / (1024 * 1024)).toFixed(1)} MB`
         : 'Unknown size';
 
+  const showCheckbox = selectionMode || selected;
+
   return (
     <div
-      className={`bg-card rounded-xl border px-4 py-3 transition-colors ${
+      className={`group bg-card rounded-xl border px-4 py-3 transition-colors ${
         selected ? 'border-white/30 bg-white/[0.04]' : 'border-border hover:border-white/[0.12]'
       }`}
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           {onToggleSelect && (
-            <Checkbox
-              checked={selected}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleSelect(download.id, e.shiftKey);
-              }}
-              aria-label={`Select ${download.file_name}`}
-            />
+            <div
+              className={
+                showCheckbox
+                  ? 'flex w-4 shrink-0 items-center opacity-100 transition-all duration-150'
+                  : '-mr-3 flex w-0 shrink-0 items-center overflow-hidden opacity-0 transition-all duration-150 group-focus-within:mr-0 group-focus-within:w-4 group-focus-within:opacity-100 group-hover:mr-0 group-hover:w-4 group-hover:opacity-100'
+              }
+            >
+              <Checkbox
+                checked={selected}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSelect(download.id, e.shiftKey);
+                }}
+                aria-label={`Select ${download.file_name}`}
+              />
+            </div>
           )}
           <div className="text-muted-foreground grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/[0.05] bg-white/[0.03]">
             <FileIcon extension={download.extension} />

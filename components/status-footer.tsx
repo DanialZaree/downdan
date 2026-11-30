@@ -2,10 +2,24 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Gauge, Power } from 'lucide-react';
+import { Check, Gauge, Power } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   getAppSettings,
   saveAppSettings,
@@ -24,10 +38,11 @@ function fmtSpeedKB(kbps: number): string {
   return `${Math.round(kbps)} KB/s`;
 }
 
+const SPEED_PRESETS_MB = [1, 2, 5, 10, 25];
+
 export function StatusFooter() {
   const { downloads } = useDownloads();
   const [settings, setSettings] = useState<AppSettings>(getAppSettings);
-  const [editingLimit, setEditingLimit] = useState(false);
   const [limitInputMb, setLimitInputMb] = useState('2');
   const [totalSpeedKB, setTotalSpeedKB] = useState(0);
 
@@ -164,20 +179,10 @@ export function StatusFooter() {
     void syncSettingsToBridge(next);
   };
 
-  const handleToggleSpeedLimit = () => {
-    const nextEnabled = !settings.speedLimitEnabled;
-    applySettingsPatch({ speedLimitEnabled: nextEnabled });
-    toast.info(
-      nextEnabled
-        ? `Speed limit enabled (${((settings.savedSpeedLimitKbps || 2048) / 1024).toFixed(1)} MB/s)`
-        : 'Speed limit set to Unlimited',
-    );
-  };
-
-  const handleCommitLimitMb = () => {
-    const mb = Number.parseFloat(limitInputMb);
-    if (!Number.isFinite(mb) || mb <= 0) {
-      setEditingLimit(false);
+  const applySpeedCapMb = (mb: number | null) => {
+    if (mb === null || mb <= 0) {
+      applySettingsPatch({ speedLimitEnabled: false });
+      toast.info('Speed limit set to Unlimited');
       return;
     }
     const kbps = Math.max(64, Math.round(mb * 1024));
@@ -185,14 +190,15 @@ export function StatusFooter() {
       savedSpeedLimitKbps: kbps,
       speedLimitEnabled: true,
     });
-    setEditingLimit(false);
+    toast.info(`Speed limit set to ${mb % 1 === 0 ? mb : mb.toFixed(1)} MB/s`);
   };
 
-  const limitMbLabel = ((settings.savedSpeedLimitKbps || 2048) / 1024).toFixed(1);
+  const limitMbNum = (settings.savedSpeedLimitKbps || 2048) / 1024;
+  const limitMbLabel = limitMbNum % 1 === 0 ? String(limitMbNum) : limitMbNum.toFixed(1);
 
   return (
     <footer className="border-border bg-background/95 sticky bottom-0 z-20 flex h-9 shrink-0 items-center justify-between gap-3 border-t px-6 text-xs backdrop-blur-sm">
-      <div className="text-muted-foreground flex items-center gap-2.5 tabular-nums">
+      <div className="text-muted-foreground flex items-center gap-2 tabular-nums">
         <span
           className={`h-1.5 w-1.5 rounded-full ${
             activeDownloads.length > 0 ? 'bg-blue-500' : 'bg-zinc-600'
@@ -205,31 +211,54 @@ export function StatusFooter() {
         </span>
       </div>
 
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleToggleSpeedLimit}
-            className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors ${
-              settings.speedLimitEnabled
-                ? 'border-blue-500/40 bg-blue-500/15 text-blue-300'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            }`}
-            title="Toggle global download speed limit"
-          >
-            <Gauge className="h-3 w-3" />
-            <span className="tabular-nums">
-              {settings.speedLimitEnabled ? `${limitMbLabel} MB/s` : 'Unlimited'}
-            </span>
-          </button>
-
-          {editingLimit ? (
+      <div className="flex items-center gap-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors outline-none ${
+                settings.speedLimitEnabled
+                  ? 'border-blue-500/40 bg-blue-500/15 text-blue-300'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
+              }`}
+              title="Configure global speed limit"
+            >
+              <Gauge className="h-3 w-3" />
+              <span className="tabular-nums">
+                {settings.speedLimitEnabled ? `${limitMbLabel} MB/s` : 'Unlimited'}
+              </span>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44 text-xs">
+            <DropdownMenuItem
+              onClick={() => applySpeedCapMb(null)}
+              className="flex items-center justify-between"
+            >
+              <span>Unlimited</span>
+              {!settings.speedLimitEnabled && <Check className="h-3.5 w-3.5" />}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {SPEED_PRESETS_MB.map((mb) => {
+              const isSelected = settings.speedLimitEnabled && Math.abs(limitMbNum - mb) < 0.05;
+              return (
+                <DropdownMenuItem
+                  key={mb}
+                  onClick={() => applySpeedCapMb(mb)}
+                  className="flex items-center justify-between tabular-nums"
+                >
+                  <span>{mb} MB/s</span>
+                  {isSelected && <Check className="h-3.5 w-3.5" />}
+                </DropdownMenuItem>
+              );
+            })}
+            <DropdownMenuSeparator />
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                handleCommitLimitMb();
+                const mb = Number.parseFloat(limitInputMb);
+                if (Number.isFinite(mb) && mb > 0) applySpeedCapMb(mb);
               }}
-              className="flex items-center gap-1"
+              className="flex items-center gap-1.5 px-2 py-1"
             >
               <input
                 type="number"
@@ -237,39 +266,53 @@ export function StatusFooter() {
                 min="0.1"
                 value={limitInputMb}
                 onChange={(e) => setLimitInputMb(e.target.value)}
-                onBlur={handleCommitLimitMb}
-                className="bg-input border-border text-foreground h-6 w-14 rounded border px-1.5 text-right text-[11px] tabular-nums outline-none"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+                className="bg-input border-border text-foreground h-6 w-16 rounded border px-1.5 text-right text-[11px] tabular-nums outline-none"
               />
-              <span className="text-muted-foreground text-[11px]">MB/s</span>
+              <button
+                type="submit"
+                className="bg-secondary text-foreground hover:bg-secondary/80 h-6 flex-1 rounded px-1.5 text-[11px] font-medium"
+              >
+                Apply MB/s
+              </button>
             </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setEditingLimit(true)}
-              className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
-            >
-              Set
-            </button>
-          )}
-        </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-        <div className="border-border flex items-center gap-1.5 border-l pl-3">
-          <Power className="text-muted-foreground h-3 w-3" />
-          <span className="text-muted-foreground hidden text-[11px] sm:inline">When done:</span>
-          <select
-            aria-label="Action when all downloads complete"
+        <div className="border-border flex items-center gap-1 border-l pl-2">
+          <Power className="text-muted-foreground h-3 w-3 shrink-0" />
+          <span className="text-muted-foreground hidden text-[11px] sm:inline">When done</span>
+          <Select
             value={settings.postDownloadAction}
-            onChange={(e) =>
-              applySettingsPatch({ postDownloadAction: e.target.value as PostDownloadAction })
+            onValueChange={(v) =>
+              applySettingsPatch({ postDownloadAction: v as PostDownloadAction })
             }
-            className="bg-input border-border text-foreground h-6 rounded border px-1.5 text-[11px] outline-none"
           >
-            <option value="none">Do nothing</option>
-            <option value="notify">Notify</option>
-            <option value="quit">Quit app</option>
-            <option value="sleep">Sleep PC</option>
-            <option value="shutdown">Shut down PC</option>
-          </select>
+            <SelectTrigger
+              aria-label="Action when all downloads complete"
+              className="!h-6 w-[108px] border-none bg-transparent px-1.5 text-[11px] shadow-none hover:bg-white/[0.06] focus-visible:ring-0"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end" className="text-xs">
+              <SelectItem value="none" className="text-xs">
+                Do nothing
+              </SelectItem>
+              <SelectItem value="notify" className="text-xs">
+                Notify
+              </SelectItem>
+              <SelectItem value="quit" className="text-xs">
+                Quit app
+              </SelectItem>
+              <SelectItem value="sleep" className="text-xs">
+                Sleep PC
+              </SelectItem>
+              <SelectItem value="shutdown" className="text-xs">
+                Shut down PC
+              </SelectItem>
+            </SelectContent>
+          </Select>
         </div>
       </div>
     </footer>

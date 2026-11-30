@@ -12,6 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { updateQueue, type DownloadQueue } from '@/lib/queues';
 
@@ -139,17 +146,21 @@ export function QueueSettingsDialog({
                 Runs after all items in this queue complete
               </div>
             </div>
-            <select
+            <Select
               value={postAction}
-              onChange={(e) => setPostAction(e.target.value as PostDownloadAction)}
-              className="bg-input border-border text-foreground h-8 rounded-md border px-2 text-xs outline-none"
+              onValueChange={(v) => setPostAction(v as PostDownloadAction)}
             >
-              <option value="none">Do nothing</option>
-              <option value="notify">Show notification</option>
-              <option value="quit">Quit danDown</option>
-              <option value="sleep">Sleep PC</option>
-              <option value="shutdown">Shut down PC</option>
-            </select>
+              <SelectTrigger className="!h-8 w-40 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Do nothing</SelectItem>
+                <SelectItem value="notify">Show notification</SelectItem>
+                <SelectItem value="quit">Quit danDown</SelectItem>
+                <SelectItem value="sleep">Sleep PC</SelectItem>
+                <SelectItem value="shutdown">Shut down PC</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 

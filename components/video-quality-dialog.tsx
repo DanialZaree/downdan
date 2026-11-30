@@ -15,6 +15,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { getAppSettings } from '@/lib/app-settings';
 import { assignDownloadsToQueue, type DownloadQueue } from '@/lib/queues';
 
@@ -242,18 +249,22 @@ export function VideoQualityDialog({
 
               <div>
                 <div className="text-muted-foreground mb-1 text-[11px]">Queue</div>
-                <select
-                  value={targetQueueId}
-                  onChange={(e) => setTargetQueueId(e.target.value)}
-                  className="bg-input border-border text-foreground h-8 w-full rounded-md border px-2 text-xs outline-none"
+                <Select
+                  value={targetQueueId || '__none__'}
+                  onValueChange={(v) => setTargetQueueId(v === '__none__' ? '' : v)}
                 >
-                  <option value="">None (All Downloads)</option>
-                  {queues.map((q) => (
-                    <option key={q.id} value={q.id}>
-                      {q.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="!h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">None (All Downloads)</SelectItem>
+                    {queues.map((q) => (
+                      <SelectItem key={q.id} value={q.id}>
+                        {q.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 

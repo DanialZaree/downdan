@@ -141,7 +141,17 @@ fn common_install_candidates() -> Vec<PathBuf> {
 }
 
 async fn read_binary_version(binary: &Path) -> Option<String> {
-    let output = Command::new(binary).arg("--version").output().await.ok()?;
+    let mut cmd = Command::new(binary);
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output().await.ok()?;
     if !output.status.success() {
         return None;
     }
@@ -153,6 +163,11 @@ async fn read_binary_version(binary: &Path) -> Option<String> {
 }
 
 pub async fn check_status(custom_path: Option<String>) -> Aria2StatusInfo {
+    let has_custom = custom_path
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+
     let Some(binary) = find_aria2_binary(custom_path.as_deref()) else {
         return Aria2StatusInfo {
             available: false,
@@ -164,8 +179,24 @@ pub async fn check_status(custom_path: Option<String>) -> Aria2StatusInfo {
         };
     };
 
+    if !has_custom {
+        if let Some(sidecar) = SIDECAR_CLIENT.lock().await.clone() {
+            if let Ok(ver) = sidecar.get_version().await {
+                return Aria2StatusInfo {
+                    available: true,
+                    binary_path: Some(binary.to_string_lossy().into_owned()),
+                    version: Some(format!("aria2 version {}", ver.version)),
+                    rpc_running: true,
+                    message: "aria2c found and JSON-RPC daemon is active".to_string(),
+                };
+            }
+        }
+    }
+
     let version = read_binary_version(&binary).await;
-    let rpc_running = {
+    let rpc_running = if let Some(sidecar) = SIDECAR_CLIENT.lock().await.clone() {
+        sidecar.get_version().await.is_ok()
+    } else {
         let guard = RUNTIME.lock().await;
         match guard.as_ref() {
             Some(rt) => rt.client.get_version().await.is_ok(),

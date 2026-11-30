@@ -773,8 +773,11 @@ async fn handle_open(stream: &mut TcpStream, download_id: i64, mode: &str) {
     } else {
         #[cfg(target_os = "windows")]
         {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             std::process::Command::new("cmd")
                 .args(["/C", "start", "", &path])
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
         }
         #[cfg(target_os = "macos")]

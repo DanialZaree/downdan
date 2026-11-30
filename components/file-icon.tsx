@@ -1,30 +1,32 @@
 import {
-  FileText,
-  FileJson,
-  FileCode,
-  FileSpreadsheet,
-  File,
-  FileAudio,
-  FileVideo,
-  FileImage,
-  FileArchive,
-  FileText as TextFile,
-  FileType2,
-  FileX,
-  FileSymlink,
   BookOpen,
-  FilePlus,
-  FileMinus,
+  Database,
+  Disc,
+  File,
+  FileArchive,
+  FileAudio,
+  FileChartColumn,
+  FileCode,
+  FileCog,
+  FileDiff,
+  FileImage,
+  FileJson,
   FileKey,
   FileLock2,
-  Database,
-  FileCog,
-  FileChartColumn,
-  FileSignature,
-  Presentation,
+  FileMinus,
   FileOutput,
-  FileDiff,
+  FilePlus,
+  FileSignature,
+  FileSpreadsheet,
+  FileSymlink,
+  FileText,
+  FileText as TextFile,
+  FileType2,
+  FileVideo,
   FileWarning,
+  FileX,
+  Package,
+  Presentation,
 } from 'lucide-react';
 
 export function FileIcon({ extension }: { extension: string }) {
@@ -55,11 +57,29 @@ export function FileIcon({ extension }: { extension: string }) {
     case 'aac':
       return <FileAudio className={iconClass} />;
 
+    case 'exe':
+    case 'msi':
+    case 'dmg':
+    case 'pkg':
+    case 'deb':
+    case 'rpm':
+    case 'appimage':
+    case 'apk':
+      return <Package className={iconClass} />;
+
+    case 'iso':
+    case 'img':
+      return <Disc className={iconClass} />;
+
     case 'rar':
     case 'zip':
     case '7z':
     case 'tar':
     case 'gz':
+    case 'xz':
+    case 'bz2':
+    case 'tgz':
+    case 'torrent':
       return <FileArchive className={iconClass} />;
 
     case 'txt':
