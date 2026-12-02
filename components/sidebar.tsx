@@ -1,10 +1,28 @@
 'use client';
 
-import { FileIcon, Layers, Plus, Settings as SettingsIcon, X } from 'lucide-react';
-import Link from 'next/link';
+import { invoke } from '@tauri-apps/api/core';
+import {
+  FileIcon,
+  Layers,
+  Pause,
+  Play,
+  Plus,
+  Settings as SettingsIcon,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import { Input } from '@/components/ui/input';
 import {
   Sidebar,
   SidebarContent,
@@ -16,12 +34,13 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { getAppSettings } from '@/lib/app-settings';
-import { createQueue, deleteQueue } from '@/lib/queues';
+import { createQueue, deleteQueue, updateQueue } from '@/lib/queues';
 import { checkForAppUpdates, UPDATE_STATUS_EVENT, type UpdateCheckResult } from '@/lib/updater';
 import { cn } from '@/lib/utils';
 import { iconForMime, labelForMime } from '@/utils/mime-utils';
 
 import { useDownloads } from './download-context';
+import { Status } from './types';
 
 export default function AppSidebar() {
   const pathname = usePathname();
@@ -170,20 +189,22 @@ export default function AppSidebar() {
             <span className="text-muted-foreground/80 text-[11px] font-medium tracking-wide uppercase">
               Queues
             </span>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               onClick={() => setCreatingQueue((prev) => !prev)}
-              className="text-muted-foreground hover:text-foreground -mr-[7px] inline-flex h-5 w-5 items-center justify-center rounded transition-colors hover:bg-white/[0.06]"
+              className="text-muted-foreground hover:text-foreground -mr-[7px] h-5 w-5 rounded hover:bg-white/[0.06]"
               title="Create new queue"
               aria-label="Create new queue"
             >
               <Plus className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           </div>
           <SidebarGroupContent>
             {creatingQueue && (
               <div className="px-1 pb-1.5">
-                <input
+                <Input
                   ref={newQueueInputRef}
                   type="text"
                   value={newQueueName}
@@ -200,7 +221,7 @@ export default function AppSidebar() {
                   }}
                   onBlur={commitNewQueue}
                   placeholder="Queue name…"
-                  className="bg-input border-border text-foreground placeholder:text-muted-foreground/70 h-8 w-full rounded-lg border px-2.5 text-xs outline-none focus:border-white/25"
+                  className="bg-input border-border text-foreground placeholder:text-muted-foreground/70 h-8 w-full rounded-lg border px-2.5 text-xs shadow-none focus-visible:border-white/25 focus-visible:ring-0"
                 />
               </div>
             )}
@@ -210,47 +231,99 @@ export default function AppSidebar() {
                 const count = queue.downloadIds.filter((id) => existingDownloadIds.has(id)).length;
                 const isSelected = pathname === '/' && selectedQueueId === queue.id;
                 return (
-                  <SidebarMenuItem key={queue.id}>
-                    <SidebarMenuButton
-                      isActive={isSelected}
-                      onClick={() =>
-                        goHomeThen(() => setSelectedQueueId(isSelected ? null : queue.id))
-                      }
-                      className="group h-[34px] w-full justify-between rounded-lg px-2.5 text-[13px]"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <Layers className="h-4 w-4 shrink-0" />
-                        <span className="truncate leading-none font-medium">{queue.name}</span>
-                      </div>
-                      <div className="ml-2 flex w-5 shrink-0 items-center justify-end">
-                        <span className="text-muted-foreground text-xs tabular-nums group-hover:hidden">
-                          {count}
-                        </span>
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteQueue(queue.id);
-                            if (selectedQueueId === queue.id) setSelectedQueueId(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              deleteQueue(queue.id);
-                              if (selectedQueueId === queue.id) setSelectedQueueId(null);
-                            }
-                          }}
-                          className="text-muted-foreground hover:text-foreground -mr-1 hidden h-4 w-4 items-center justify-center rounded group-hover:inline-flex hover:bg-white/[0.08]"
-                          title="Delete queue"
-                          aria-label={`Delete ${queue.name}`}
+                  <ContextMenu key={queue.id}>
+                    <ContextMenuTrigger asChild>
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          isActive={isSelected}
+                          onClick={() =>
+                            goHomeThen(() => setSelectedQueueId(isSelected ? null : queue.id))
+                          }
+                          className="group h-[34px] w-full justify-between rounded-lg px-2.5 text-[13px]"
                         >
-                          <X className="h-3 w-3" />
-                        </span>
-                      </div>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <Layers className="h-4 w-4 shrink-0" />
+                            <span className="truncate leading-none font-medium">{queue.name}</span>
+                          </div>
+                          <div className="ml-2 flex w-5 shrink-0 items-center justify-end">
+                            <span className="text-muted-foreground text-xs tabular-nums group-hover:hidden">
+                              {count}
+                            </span>
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteQueue(queue.id);
+                                if (selectedQueueId === queue.id) setSelectedQueueId(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  deleteQueue(queue.id);
+                                  if (selectedQueueId === queue.id) setSelectedQueueId(null);
+                                }
+                              }}
+                              className="text-muted-foreground hover:text-foreground -mr-1 hidden h-4 w-4 items-center justify-center rounded group-hover:inline-flex hover:bg-white/[0.08]"
+                              title="Delete queue"
+                              aria-label={`Delete ${queue.name}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </span>
+                          </div>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent className="w-auto min-w-36 text-xs whitespace-nowrap">
+                      <ContextMenuItem
+                        onSelect={() => {
+                          const nextRunning = !queue.running;
+                          updateQueue(queue.id, { running: nextRunning });
+                          if (
+                            !nextRunning &&
+                            typeof window !== 'undefined' &&
+                            '__TAURI_INTERNALS__' in window
+                          ) {
+                            const ids = new Set(queue.downloadIds);
+                            for (const d of downloads) {
+                              if (
+                                ids.has(d.id) &&
+                                (d.status === Status.Downloading ||
+                                  d.status === Status.Queued ||
+                                  d.status === Status.Trying)
+                              ) {
+                                void invoke('pause_download', { id: d.id }).catch(() => {});
+                              }
+                            }
+                          }
+                        }}
+                      >
+                        {queue.running ? (
+                          <>
+                            <Pause className="mr-2 h-3.5 w-3.5" />
+                            Stop queue
+                          </>
+                        ) : (
+                          <>
+                            <Play className="mr-2 h-3.5 w-3.5" />
+                            Start queue
+                          </>
+                        )}
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        onSelect={() => {
+                          deleteQueue(queue.id);
+                          if (selectedQueueId === queue.id) setSelectedQueueId(null);
+                        }}
+                        className="text-red-400 focus:text-red-300"
+                      >
+                        <Trash2 className="mr-2 h-3.5 w-3.5" />
+                        Delete queue
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
                 );
               })}
             </SidebarMenu>
@@ -299,33 +372,32 @@ export default function AppSidebar() {
         <SidebarGroup className="border-border/60 mt-auto border-t pt-2 pb-2">
           <SidebarGroupContent>
             {updateAvailableVersion && (
-              <Link
-                href="/settings"
-                className="mb-1 flex h-8 items-center justify-between rounded-lg border border-blue-500/20 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-500/15"
+              <button
+                type="button"
+                onClick={() => router.push('/settings')}
+                className="mb-1 flex h-8 w-full items-center justify-between rounded-lg border border-blue-500/20 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-400 transition-colors hover:bg-blue-500/15"
               >
                 <span>Update available</span>
                 <span className="tabular-nums">v{updateAvailableVersion}</span>
-              </Link>
+              </button>
             )}
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  asChild
                   isActive={pathname.startsWith('/settings')}
+                  onClick={() => router.push('/settings')}
                   className="h-[34px] w-full justify-between rounded-lg px-2.5 text-[13px]"
                 >
-                  <Link href="/settings">
-                    <div className="flex items-center gap-2">
-                      <SettingsIcon className="h-4 w-4 shrink-0" />
-                      <span className="font-medium">Settings</span>
-                    </div>
-                    {bridgeOnline === false && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-amber-400/90"
-                        title="Extension bridge offline"
-                      />
-                    )}
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    <SettingsIcon className="h-4 w-4 shrink-0" />
+                    <span className="font-medium">Settings</span>
+                  </div>
+                  {bridgeOnline === false && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-amber-400/90"
+                      title="Extension bridge offline"
+                    />
+                  )}
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>

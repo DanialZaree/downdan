@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 
 export function RemoveDownloadDialog({
   open,
@@ -45,9 +46,9 @@ export function RemoveDownloadDialog({
               checked={removeFileChecked}
               onCheckedChange={(checked) => setRemoveFileChecked(!!checked)}
             />
-            <label htmlFor="remove-file" className="text-sm">
+            <Label htmlFor="remove-file" className="text-sm font-normal">
               Also delete <b>{filename}</b> from disk
-            </label>
+            </Label>
           </div>
         )}
 

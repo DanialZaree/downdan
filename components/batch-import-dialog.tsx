@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { extractUrlsFromText, getAppSettings } from '@/lib/app-settings';
 import {
   assignDownloadsToQueue,
@@ -538,12 +539,12 @@ export function BatchImportDialog({
               <div className="flex items-center gap-1.5">
                 <div className="bg-input/40 border-border flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5">
                   <FolderOpen className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
-                  <input
+                  <Input
                     type="text"
                     value={saveDir}
                     onChange={(e) => setSaveDir(e.target.value)}
                     placeholder="Default Downloads folder"
-                    className="text-foreground placeholder:text-muted-foreground/70 h-full min-w-0 flex-1 bg-transparent text-xs outline-none"
+                    className="text-foreground placeholder:text-muted-foreground/70 h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
                   />
                 </div>
                 <Button
@@ -702,7 +703,7 @@ export function BatchImportDialog({
                   </span>
                 </div>
               </div>
-              <textarea
+              <Textarea
                 ref={rawTextareaRef}
                 id="batch-urls"
                 rows={8}
@@ -729,7 +730,7 @@ export function BatchImportDialog({
                   }
                 }}
                 placeholder={'https://example.com/part1.zip\nhttps://example.com/part2.zip'}
-                className="border-border bg-input/40 placeholder:text-muted-foreground/70 w-full rounded-xl border px-3 py-2.5 font-mono text-xs focus-visible:border-white/25 focus-visible:outline-none"
+                className="border-border bg-input/40 placeholder:text-muted-foreground/70 min-h-0 w-full rounded-xl border px-3 py-2.5 font-mono text-xs shadow-none focus-visible:border-white/25 focus-visible:ring-0"
               />
             </div>
 

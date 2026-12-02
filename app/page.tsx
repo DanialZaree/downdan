@@ -35,6 +35,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { getAppSettings, syncSettingsToBridge } from '@/lib/app-settings';
 import { assignDownloadsToQueue, updateQueue } from '@/lib/queues';
 
@@ -94,6 +95,9 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+      return undefined;
+    }
     const unlisten = listen<string>('error', (ev) => {
       toast.error('Error', { description: ev.payload });
     });
@@ -103,6 +107,9 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+      return undefined;
+    }
     let cancelled = false;
     const unlistenPromise = getCurrentWebview().onDragDropEvent(async (event) => {
       if (cancelled) {
@@ -379,34 +386,26 @@ export default function Page() {
 
           {(filteredDownloads.length > 0 || activeQueue) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="bg-card border-border inline-flex h-7 items-center gap-0.5 rounded-lg border p-0.5">
-                {filterTabs.map(({ key, label, count }) => {
-                  const active = statusFilter === key;
-                  return (
-                    <button
+              <Tabs
+                value={statusFilter}
+                onValueChange={(v) => setStatusFilter(v as StatusFilter)}
+                className="gap-0"
+              >
+                <TabsList className="bg-card border-border inline-flex h-7 items-center gap-0.5 rounded-lg border p-0.5">
+                  {filterTabs.map(({ key, label, count }) => (
+                    <TabsTrigger
                       key={key}
-                      type="button"
-                      onClick={() => setStatusFilter(key)}
-                      className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
-                        active
-                          ? 'bg-white text-black shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      value={key}
+                      className="text-muted-foreground hover:text-foreground inline-flex h-6 flex-none items-center gap-1 rounded-md border-0 px-2 py-0 text-[11px] font-medium shadow-none transition-colors focus-visible:ring-0 data-[state=active]:bg-white data-[state=active]:text-black data-[state=active]:shadow-xs dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-white dark:data-[state=active]:text-black"
                     >
                       <span>{label}</span>
                       {count !== undefined && count > 0 && (
-                        <span
-                          className={`text-[10px] tabular-nums ${
-                            active ? 'text-black/70' : 'text-muted-foreground/70'
-                          }`}
-                        >
-                          {count}
-                        </span>
+                        <span className="text-[10px] tabular-nums opacity-70">{count}</span>
                       )}
-                    </button>
-                  );
-                })}
-              </div>
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <div className="relative w-40 sm:w-48">
@@ -565,20 +564,24 @@ export default function Page() {
           <div className="border-border bg-card flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs">
             <div className="flex items-center gap-2">
               <span className="font-medium tabular-nums">{selectedIds.size} selected</span>
-              <button
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 onClick={() => setSelectedIds(new Set(ordered.map((d) => d.id)))}
-                className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
+                className="text-muted-foreground hover:text-foreground h-auto p-0 text-[11px] font-normal"
               >
                 Select all ({ordered.length})
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="link"
+                size="sm"
                 onClick={() => setSelectedIds(new Set())}
-                className="text-muted-foreground hover:text-foreground text-[11px] underline-offset-2 hover:underline"
+                className="text-muted-foreground hover:text-foreground h-auto p-0 text-[11px] font-normal"
               >
                 Clear
-              </button>
+              </Button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">

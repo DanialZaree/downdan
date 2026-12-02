@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -31,11 +32,25 @@ function isActiveStatus(s: Status): boolean {
   );
 }
 
-function currentHhMm(): string {
-  const now = new Date();
-  const h = String(now.getHours()).padStart(2, '0');
-  const m = String(now.getMinutes()).padStart(2, '0');
-  return `${h}:${m}`;
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+function parseHhMm(val: string): number | null {
+  const m = /^\s*(\d{1,2}):(\d{2})/.exec(val || '');
+  if (!m) return null;
+  const h = Number.parseInt(m[1], 10);
+  const min = Number.parseInt(m[2], 10);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+function isWithinWindow(nowMin: number, startMin: number, stopMin: number): boolean {
+  if (startMin === stopMin) return nowMin === startMin;
+  if (startMin < stopMin) return nowMin >= startMin && nowMin < stopMin;
+  return nowMin >= startMin || nowMin < stopMin;
 }
 
 interface DownloadContextType {
@@ -75,6 +90,11 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       setSelectedQueueIdState((curr) => (curr && !next.some((q) => q.id === curr) ? null : curr));
     });
 
+    if (!isTauriRuntime()) {
+      setIsLoading(false);
+      return unsubQueues;
+    }
+
     const stopItem = listen<DownloadType>('download_item', (ev) => {
       setDownloads((prev) => {
         const clone = structuredClone(prev);
@@ -110,7 +130,8 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
 
   const downloadsRef = useRef<DownloadType[]>([]);
   const queuesRef = useRef<DownloadQueue[]>([]);
-  const lastScheduleMinuteRef = useRef<Record<string, string>>({});
+  const scheduleStateRef = useRef<Record<string, { configKey: string; inWindow: boolean }>>({});
+  const hadWorkInRunRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     downloadsRef.current = downloads;
@@ -120,80 +141,111 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     queuesRef.current = queues;
   }, [queues]);
 
-  useEffect(() => {
-    const tick = async () => {
-      const currentDownloads = downloadsRef.current;
-      const currentQueues = queuesRef.current;
-      if (currentQueues.length === 0) return;
+  const runSchedulerTick = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    const currentDownloads = downloadsRef.current;
+    const currentQueues = queuesRef.current;
+    if (currentQueues.length === 0) return;
 
-      const byId = new Map(currentDownloads.map((d) => [d.id, d]));
-      const hhmm = currentHhMm();
+    const byId = new Map(currentDownloads.map((d) => [d.id, d]));
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
 
-      for (const q of currentQueues) {
-        let isRunning = q.running;
+    for (const q of currentQueues) {
+      let isRunning = q.running;
 
-        if (q.scheduleEnabled) {
-          const markerKey = `${q.id}:${hhmm}`;
-          if (q.startTime === hhmm && lastScheduleMinuteRef.current[q.id] !== markerKey) {
-            lastScheduleMinuteRef.current[q.id] = markerKey;
-            if (!isRunning) {
-              isRunning = true;
-              updateQueue(q.id, { running: true });
-            }
-          } else if (q.stopTime === hhmm && lastScheduleMinuteRef.current[q.id] !== markerKey) {
-            lastScheduleMinuteRef.current[q.id] = markerKey;
-            if (isRunning) {
-              isRunning = false;
-              updateQueue(q.id, { running: false });
-              for (const did of q.downloadIds) {
-                const item = byId.get(did);
-                if (item && isActiveStatus(item.status)) {
-                  void invoke('pause_download', { id: did }).catch(() => {});
-                }
+      const startMin = parseHhMm(q.startTime);
+      const stopMin = parseHhMm(q.stopTime);
+
+      if (q.scheduleEnabled && startMin !== null && stopMin !== null) {
+        const configKey = `${q.scheduleEnabled}|${q.startTime}|${q.stopTime}`;
+        const inWindow = isWithinWindow(nowMin, startMin, stopMin);
+        const prev = scheduleStateRef.current[q.id];
+        scheduleStateRef.current[q.id] = { configKey, inWindow };
+
+        if (!prev || prev.configKey !== configKey) {
+          if (inWindow && !isRunning) {
+            isRunning = true;
+            updateQueue(q.id, { running: true });
+          }
+        } else if (!prev.inWindow && inWindow) {
+          if (!isRunning) {
+            isRunning = true;
+            updateQueue(q.id, { running: true });
+          }
+        } else if (prev.inWindow && !inWindow) {
+          if (isRunning) {
+            isRunning = false;
+            updateQueue(q.id, { running: false });
+            for (const did of q.downloadIds) {
+              const item = byId.get(did);
+              if (item && isActiveStatus(item.status)) {
+                void invoke('pause_download', { id: did }).catch(() => {});
               }
             }
           }
         }
+      } else {
+        delete scheduleStateRef.current[q.id];
+      }
 
-        if (!isRunning) continue;
+      if (!isRunning) {
+        hadWorkInRunRef.current.delete(q.id);
+        continue;
+      }
 
-        const items = q.downloadIds
-          .map((did) => byId.get(did))
-          .filter((item): item is DownloadType => Boolean(item));
-        const activeItems = items.filter((item) => isActiveStatus(item.status));
-        const waitingItems = items.filter(
-          (item) => item.status === Status.Paused || item.status === Status.Failed,
-        );
-        const completedCount = items.filter((item) => item.status === Status.Completed).length;
+      const items = q.downloadIds
+        .map((did) => byId.get(did))
+        .filter((item): item is DownloadType => Boolean(item));
+      const activeItems = items.filter((item) => isActiveStatus(item.status));
+      const waitingItems = items.filter(
+        (item) => item.status === Status.Paused || item.status === Status.Failed,
+      );
+      const completedCount = items.filter((item) => item.status === Status.Completed).length;
 
-        if (activeItems.length < q.maxConcurrent && waitingItems.length > 0) {
-          const slots = q.maxConcurrent - activeItems.length;
-          for (const target of waitingItems.slice(0, slots)) {
-            void invoke('resume_download', { id: target.id }).catch(() => {});
-          }
-        } else if (activeItems.length > q.maxConcurrent) {
-          const excess = activeItems.slice(q.maxConcurrent);
-          for (const target of excess) {
-            void invoke('pause_download', { id: target.id }).catch(() => {});
-          }
-        } else if (activeItems.length === 0 && waitingItems.length === 0 && items.length > 0) {
-          updateQueue(q.id, { running: false });
-          if (completedCount > 0 && q.postAction !== 'none') {
-            window.dispatchEvent(
-              new CustomEvent(POST_ACTION_TRIGGER_EVENT, {
-                detail: { action: q.postAction, source: `Queue "${q.name}"` },
-              }),
-            );
-          }
+      if (activeItems.length > 0 || waitingItems.length > 0) {
+        hadWorkInRunRef.current.add(q.id);
+      }
+
+      if (activeItems.length < q.maxConcurrent && waitingItems.length > 0) {
+        const slots = q.maxConcurrent - activeItems.length;
+        for (const target of waitingItems.slice(0, slots)) {
+          void invoke('resume_download', { id: target.id }).catch(() => {});
+        }
+      } else if (activeItems.length > q.maxConcurrent) {
+        const excess = activeItems.slice(q.maxConcurrent);
+        for (const target of excess) {
+          void invoke('pause_download', { id: target.id }).catch(() => {});
+        }
+      } else if (
+        hadWorkInRunRef.current.has(q.id) &&
+        activeItems.length === 0 &&
+        waitingItems.length === 0
+      ) {
+        hadWorkInRunRef.current.delete(q.id);
+        updateQueue(q.id, { running: false });
+        if (completedCount > 0 && q.postAction !== 'none') {
+          window.dispatchEvent(
+            new CustomEvent(POST_ACTION_TRIGGER_EVENT, {
+              detail: { action: q.postAction, source: `Queue "${q.name}"` },
+            }),
+          );
         }
       }
-    };
-
-    const timer = setInterval(() => {
-      void tick();
-    }, 3000);
-    return () => clearInterval(timer);
+    }
   }, []);
+
+  useEffect(() => {
+    void runSchedulerTick();
+    const timer = setInterval(() => {
+      void runSchedulerTick();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [runSchedulerTick]);
+
+  useEffect(() => {
+    void runSchedulerTick();
+  }, [queues, downloads, runSchedulerTick]);
 
   const setSelectedMimeType = (mimeType: string | null) => {
     setSelectedMimeTypeState(mimeType);

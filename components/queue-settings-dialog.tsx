@@ -3,6 +3,7 @@
 import { Clock } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { TimePicker } from '@/components/reui/time-picker';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -12,6 +13,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -82,13 +85,13 @@ export function QueueSettingsDialog({
                 Set to 1 to download files strictly one by one
               </div>
             </div>
-            <input
+            <Input
               type="number"
               min={1}
               max={16}
               value={maxConcurrent}
               onChange={(e) => setMaxConcurrent(Number(e.target.value) || 1)}
-              className="bg-input border-border text-foreground h-8 w-16 rounded-md border px-2 text-right tabular-nums outline-none"
+              className="bg-input border-border text-foreground h-8 w-16 rounded-md border px-2 text-right text-xs tabular-nums shadow-none focus-visible:border-white/25 focus-visible:ring-0"
             />
           </div>
 
@@ -105,36 +108,40 @@ export function QueueSettingsDialog({
 
             {scheduleEnabled && (
               <div className="grid grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label
+                <Field className="gap-1">
+                  <FieldLabel
+                    id="queue-start-time-label"
                     htmlFor="queue-start-time"
-                    className="text-muted-foreground mb-1 block text-[11px]"
+                    className="text-muted-foreground text-[11px] font-normal"
                   >
                     Start at
-                  </label>
-                  <input
+                  </FieldLabel>
+                  <TimePicker
                     id="queue-start-time"
-                    type="time"
+                    aria-labelledby="queue-start-time-label"
+                    hourCycle={12}
                     value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    className="bg-input border-border text-foreground h-8 w-full rounded-md border px-2 text-xs outline-none"
+                    onValueChange={(v) => setStartTime(v ?? '00:00')}
+                    className="bg-input border-border h-8 w-full px-2.5 text-xs shadow-none focus-visible:border-white/25 focus-visible:ring-0"
                   />
-                </div>
-                <div>
-                  <label
+                </Field>
+                <Field className="gap-1">
+                  <FieldLabel
+                    id="queue-stop-time-label"
                     htmlFor="queue-stop-time"
-                    className="text-muted-foreground mb-1 block text-[11px]"
+                    className="text-muted-foreground text-[11px] font-normal"
                   >
                     Stop at
-                  </label>
-                  <input
+                  </FieldLabel>
+                  <TimePicker
                     id="queue-stop-time"
-                    type="time"
+                    aria-labelledby="queue-stop-time-label"
+                    hourCycle={12}
                     value={stopTime}
-                    onChange={(e) => setStopTime(e.target.value)}
-                    className="bg-input border-border text-foreground h-8 w-full rounded-md border px-2 text-xs outline-none"
+                    onValueChange={(v) => setStopTime(v ?? '00:00')}
+                    className="bg-input border-border h-8 w-full px-2.5 text-xs shadow-none focus-visible:border-white/25 focus-visible:ring-0"
                   />
-                </div>
+                </Field>
               </div>
             )}
           </div>

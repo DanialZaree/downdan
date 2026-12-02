@@ -1,12 +1,12 @@
 'use client';
 
-import { TabsContent } from '@radix-ui/react-tabs';
 import { useFormContext } from 'react-hook-form';
 
 import { FormControl, FormDescription, FormField, FormItem, FormLabel } from '../ui/form';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Slider } from '../ui/slider';
+import { TabsContent } from '../ui/tabs';
 
 import FormMessage from './form-message';
 

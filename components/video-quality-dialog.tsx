@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -383,11 +384,11 @@ export function VideoQualityDialog({
               <div>
                 <div className="text-muted-foreground mb-1 text-[11px]">Save folder</div>
                 <div className="flex items-center gap-1.5">
-                  <input
+                  <Input
                     value={saveDir}
                     onChange={(e) => setSaveDir(e.target.value)}
                     placeholder="Default Downloads folder"
-                    className="bg-input border-border text-foreground placeholder:text-muted-foreground/70 h-8 min-w-0 flex-1 rounded-md border px-2.5 text-xs outline-none"
+                    className="bg-input border-border text-foreground placeholder:text-muted-foreground/70 h-8 min-w-0 flex-1 rounded-md border px-2.5 text-xs shadow-none focus-visible:ring-0"
                   />
                   <Button
                     type="button"

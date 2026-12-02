@@ -2,7 +2,7 @@
 
 import { type } from '@tauri-apps/plugin-os';
 import { clsx } from 'clsx';
-import { useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 import { DownloadProvider } from '@/components/download-context';
 import AppSidebar from '@/components/sidebar';
@@ -20,10 +20,38 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [OS, setOS] = useState<OsType>();
+  const [OS, setOS] = useState<OsType>('windows');
 
   useLayoutEffect(() => {
-    setOS(type());
+    if (typeof window !== 'undefined' && '__TAURI_OS_PLUGIN_INTERNALS__' in window) {
+      try {
+        setOS(type());
+      } catch {
+        setOS('windows');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onAuxClick = (e: MouseEvent) => {
+      if (e.button === 1 && (e.target as HTMLElement | null)?.closest('a')) {
+        e.preventDefault();
+      }
+    };
+    const onClick = (e: MouseEvent) => {
+      if (
+        (e.ctrlKey || e.shiftKey || e.metaKey) &&
+        (e.target as HTMLElement | null)?.closest('a')
+      ) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('auxclick', onAuxClick, true);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      document.removeEventListener('auxclick', onAuxClick, true);
+      document.removeEventListener('click', onClick, true);
+    };
   }, []);
 
   return (

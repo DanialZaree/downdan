@@ -1,6 +1,5 @@
 'use client';
 
-import { TabsContent } from '@radix-ui/react-tabs';
 import { open } from '@tauri-apps/plugin-dialog';
 import { platform as getPlatform } from '@tauri-apps/plugin-os';
 import { FolderOpen } from 'lucide-react';
@@ -10,6 +9,7 @@ import { useFormContext } from 'react-hook-form';
 import { Button } from '../ui/button';
 import { FormControl, FormField, FormItem, FormLabel } from '../ui/form';
 import { Input } from '../ui/input';
+import { TabsContent } from '../ui/tabs';
 
 import AuthField from './auth-field';
 import FormMessage from './form-message';

@@ -58,9 +58,7 @@ export function RefreshUrlDialog({
         url: trimmed,
         resume: autoResume,
       });
-      toast.success(
-        autoResume ? 'Download URL refreshed & resumed' : 'Download URL updated',
-      );
+      toast.success(autoResume ? 'Download URL refreshed & resumed' : 'Download URL updated');
       onOpenChange(false);
     } catch (err) {
       toast.error('Failed to update URL', { description: String(err) });
@@ -78,8 +76,8 @@ export function RefreshUrlDialog({
             Refresh Download Link
           </DialogTitle>
           <DialogDescription>
-            Paste a fresh signed link for <b>{filename}</b>. Existing BLAKE3-verified chunks on
-            disk are preserved.
+            Paste a fresh signed link for <b>{filename}</b>. Existing BLAKE3-verified chunks on disk
+            are preserved.
           </DialogDescription>
         </DialogHeader>
 
@@ -100,9 +98,9 @@ export function RefreshUrlDialog({
               checked={autoResume}
               onCheckedChange={(checked) => setAutoResume(!!checked)}
             />
-            <label htmlFor="refresh-auto-resume" className="text-xs">
+            <Label htmlFor="refresh-auto-resume" className="text-xs font-normal">
               Resume download immediately after updating
-            </label>
+            </Label>
           </div>
         </div>
 
