@@ -794,4 +794,54 @@
       render();
     }
   });
+
+  // Alt+click bypasses extension interception so browser downloads directly
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!e.altKey || e.button !== 0) return;
+      const anchor = e.target?.closest?.('a[href]');
+      if (!anchor || !/^https?:\/\//i.test(anchor.href)) return;
+      chrome.runtime?.sendMessage?.({ type: 'BYPASS_NEXT_DOWNLOAD' }).catch?.(() => {});
+    },
+    true,
+  );
+
+  // Direct DOM <video>/<audio> element sniffer for non-MSE progressive streams
+  let lastScannedHref = window.location.href;
+  const reportedDomUrls = new Set();
+
+  function scanDomMedia() {
+    if (window.location.href !== lastScannedHref) {
+      lastScannedHref = window.location.href;
+      reportedDomUrls.clear();
+    }
+    if (isCurrentSiteIgnored()) return;
+
+    const mediaEls = document.querySelectorAll('video, audio');
+    for (const el of mediaEls) {
+      const candidates = [el.currentSrc, el.getAttribute('src')];
+      for (const sourceEl of el.querySelectorAll('source[src]')) {
+        candidates.push(sourceEl.getAttribute('src'));
+      }
+      for (const raw of candidates) {
+        if (!raw || !/^https?:\/\//i.test(raw) || reportedDomUrls.has(raw)) continue;
+        reportedDomUrls.add(raw);
+        chrome.runtime
+          ?.sendMessage?.({
+            type: 'REPORT_DOM_MEDIA',
+            url: raw,
+            kind: el.tagName === 'AUDIO' ? 'AUDIO' : 'MEDIA',
+            referrer: window.location.href,
+          })
+          .catch?.(() => {});
+      }
+    }
+  }
+
+  setTimeout(scanDomMedia, 1200);
+  document.addEventListener('play', scanDomMedia, true);
+  document.addEventListener('loadedmetadata', scanDomMedia, true);
+  window.addEventListener('yt-navigate-finish', () => setTimeout(scanDomMedia, 900));
+  window.addEventListener('popstate', () => setTimeout(scanDomMedia, 900));
 })();

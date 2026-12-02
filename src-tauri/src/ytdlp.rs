@@ -30,6 +30,7 @@ use crate::{
 };
 
 const PROGRESS_TEMPLATE: &str = "download:DANDOWN_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s";
+const PP_PROGRESS_TEMPLATE: &str = "postprocess:DANDOWN_PP|%(progress)j";
 const FILE_PRINT_PREFIX: &str = "DANDOWN_FILE|";
 const INFO_CACHE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 
@@ -72,6 +73,8 @@ struct SpeedAndRemaining {
 
 static YTDLP_ACTIVE: Lazy<DashMap<i64, CancellationToken>> = Lazy::new(DashMap::new);
 static FFMPEG_INSTALL_LOCK: Lazy<tokio::sync::Mutex<()>> =
+    Lazy::new(|| tokio::sync::Mutex::new(()));
+static YTDLP_UPDATE_LOCK: Lazy<tokio::sync::Mutex<()>> =
     Lazy::new(|| tokio::sync::Mutex::new(()));
 static LAST_YT_STRATEGY: Lazy<std::sync::RwLock<Option<(CookieArg, Option<String>)>>> =
     Lazy::new(|| std::sync::RwLock::new(None));
@@ -148,6 +151,13 @@ pub fn find_ytdlp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
 
     let bin_name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
 
+    if let Some(dir) = app_bin_dir() {
+        let managed = dir.join(bin_name);
+        if managed.is_file() {
+            return Some(managed);
+        }
+    }
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let adjacent = dir.join(bin_name);
@@ -210,13 +220,12 @@ pub fn find_ytdlp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
 }
 
 fn configure_no_window(cmd: &mut Command) {
+    cmd.env("PYTHONUTF8", "1");
     #[cfg(target_os = "windows")]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = cmd;
 }
 
 /// Discovers a usable JavaScript runtime (`node`, `bun`, `deno`) and clears yt-dlp's
@@ -588,6 +597,100 @@ pub async fn check_status(custom_path: Option<String>) -> YtdlpStatusInfo {
     }
 }
 
+pub async fn update_ytdlp() -> Result<YtdlpStatusInfo, String> {
+    let _guard = YTDLP_UPDATE_LOCK.lock().await;
+
+    let asset_name = if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else if cfg!(target_os = "macos") {
+        "yt-dlp_macos"
+    } else {
+        "yt-dlp"
+    };
+    let target_name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+
+    let bin_dir = app_bin_dir().ok_or_else(|| "Could not determine app data bin directory".to_string())?;
+    tokio::fs::create_dir_all(&bin_dir)
+        .await
+        .map_err(|e| format!("Failed creating bin directory: {e}"))?;
+
+    let client = tauri_plugin_http::reqwest::Client::builder()
+        .timeout(Duration::from_secs(180))
+        .user_agent("danDown/1.0")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let sums_url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+    let sums_text = client
+        .get(sums_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching yt-dlp checksums: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("yt-dlp checksums HTTP error: {e}"))?
+        .text()
+        .await
+        .map_err(|e| format!("Failed reading yt-dlp checksums: {e}"))?;
+
+    let expected_sha = sums_text
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hash = parts.next()?;
+            let name = parts.next()?.trim_start_matches('*');
+            (name == asset_name && hash.len() == 64).then(|| hash.to_ascii_lowercase())
+        })
+        .ok_or_else(|| format!("SHA-256 entry for {asset_name} not found in SHA2-256SUMS"))?;
+
+    let bin_url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{asset_name}");
+    let resp = client
+        .get(&bin_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading yt-dlp: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("yt-dlp download HTTP error: {e}"))?;
+
+    let mut bytes = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let data = chunk.map_err(|e| format!("Stream read failed during yt-dlp update: {e}"))?;
+        bytes.extend_from_slice(&data);
+    }
+
+    if bytes.is_empty() {
+        return Err("Downloaded yt-dlp binary was empty".to_string());
+    }
+
+    let actual_sha = crate::checksum::sha256_bytes_hex(&bytes);
+    if actual_sha != expected_sha {
+        return Err(format!(
+            "yt-dlp SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
+        ));
+    }
+
+    let target_path = bin_dir.join(target_name);
+    let tmp_path = bin_dir.join(format!("{target_name}.tmp"));
+    tokio::fs::write(&tmp_path, &bytes)
+        .await
+        .map_err(|e| format!("Failed writing updated yt-dlp binary: {e}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755));
+    }
+
+    if target_path.exists() {
+        let _ = tokio::fs::remove_file(&target_path).await;
+    }
+    tokio::fs::rename(&tmp_path, &target_path)
+        .await
+        .map_err(|e| format!("Failed replacing yt-dlp binary: {e}"))?;
+
+    Ok(check_status(None).await)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CookieArg {
     None,
@@ -677,6 +780,12 @@ fn is_terminal_error(stderr_lower: &str) -> bool {
         "http error 410",
     ];
     TERMINAL.iter().any(|p| stderr_lower.contains(p))
+}
+
+fn is_rejected_youtube_session(stderr_lower: &str) -> bool {
+    stderr_lower.contains("the page needs to be reloaded")
+        || stderr_lower.contains("cookies are no longer valid")
+        || stderr_lower.contains("requested format is not available")
 }
 
 fn last_error_line(raw: &str) -> String {
@@ -839,9 +948,13 @@ pub async fn probe_formats(
     let mut parsed_json: Option<Value> = None;
     let mut last_err = String::new();
     let mut unauth_bot_blocks: usize = 0;
+    let mut cookies_rejected = false;
 
     for (candidate, extractor_args) in attempts {
-        if candidate.is_none() && has_cookie_backup && unauth_bot_blocks >= 3 {
+        if cookies_rejected && !candidate.is_none() {
+            continue;
+        }
+        if candidate.is_none() && has_cookie_backup && !cookies_rejected && unauth_bot_blocks >= 3 {
             continue;
         }
 
@@ -912,6 +1025,9 @@ pub async fn probe_formats(
 
         if is_terminal_error(&lower) {
             break;
+        }
+        if !candidate.is_none() && is_yt && is_rejected_youtube_session(&lower) {
+            cookies_rejected = true;
         }
         if candidate.is_none()
             && (lower.contains("sign in to confirm")
@@ -1162,11 +1278,19 @@ fn parse_structured_progress(line: &str) -> Option<(u64, u64, u64, u64)> {
 }
 
 fn parse_final_filepath(line: &str) -> Option<String> {
-    let path = line.trim().strip_prefix(FILE_PRINT_PREFIX)?.trim();
-    if path.is_empty() || path == "NA" {
-        None
+    let raw = line.trim().strip_prefix(FILE_PRINT_PREFIX)?.trim();
+    if raw.is_empty() || raw == "NA" {
+        return None;
+    }
+    if let Ok(decoded) = serde_json::from_str::<String>(raw) {
+        let trimmed = decoded.trim();
+        if trimmed.is_empty() || trimmed == "NA" {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
     } else {
-        Some(path.to_string())
+        Some(raw.to_string())
     }
 }
 
@@ -1439,6 +1563,7 @@ async fn spawn_ytdlp_worker(
         let mut final_output_path: Option<String> = None;
         let mut known_total: u64 = existing_total;
         let mut primary_err: Option<String> = None;
+        let mut cookies_rejected = false;
 
         let (parent_dir, safe_stem, output_template) = {
             let p = Path::new(&file_path);
@@ -1514,8 +1639,10 @@ async fn spawn_ytdlp_worker(
                 "0.3",
                 "--progress-template",
                 PROGRESS_TEMPLATE,
+                "--progress-template",
+                PP_PROGRESS_TEMPLATE,
                 "--print",
-                "after_move:DANDOWN_FILE|%(filepath)s",
+                "after_move:DANDOWN_FILE|%(filepath)j",
                 "-N",
                 concurrent_frags,
                 "-f",
@@ -1618,7 +1745,10 @@ async fn spawn_ytdlp_worker(
                     let mut lines = BufReader::new(out).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
                         out_activity.store(now_ms(), Ordering::Relaxed);
-                        if line.contains("[Merger]") || line.contains("[Fixup") {
+                        if line.trim_start().starts_with("DANDOWN_PP|")
+                            || line.contains("[Merger]")
+                            || line.contains("[Fixup")
+                        {
                             out_merging.store(true, Ordering::Relaxed);
                         }
                         if let Some(fp) = parse_final_filepath(&line) {
@@ -1774,6 +1904,11 @@ async fn spawn_ytdlp_worker(
                     }
 
                     if is_yt {
+                        let lower_reason = reason.to_ascii_lowercase();
+                        if !active_cookie.is_none() && is_rejected_youtube_session(&lower_reason) {
+                            cookies_rejected = true;
+                            active_cookie = CookieArg::None;
+                        }
                         let relaxed_fmt = if is_audio_req {
                             "ba/b"
                         } else if ffmpeg_dir.is_some() {
@@ -1783,14 +1918,22 @@ async fn spawn_ytdlp_worker(
                         };
                         match attempt {
                             0 => {
-                                active_cookie = initial_cookie.clone();
+                                active_cookie = if cookies_rejected {
+                                    CookieArg::None
+                                } else {
+                                    initial_cookie.clone()
+                                };
                                 active_format = relaxed_fmt.to_string();
                                 active_client = Some("youtube:player_client=web_safari".to_string());
                                 use_ffmpeg_hls = ffmpeg_dir.is_some();
                                 use_impersonate = None;
                             }
                             1 => {
-                                active_cookie = initial_cookie.clone();
+                                active_cookie = if cookies_rejected {
+                                    CookieArg::None
+                                } else {
+                                    initial_cookie.clone()
+                                };
                                 active_format = relaxed_fmt.to_string();
                                 active_client = Some("youtube:player_client=web_safari".to_string());
                                 use_ffmpeg_hls = false;

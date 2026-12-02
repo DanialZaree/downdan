@@ -703,6 +703,11 @@ pub async fn check_ytdlp_status(custom_path: Option<String>) -> YtdlpStatusInfo 
 }
 
 #[tauri::command]
+pub async fn update_ytdlp() -> Result<YtdlpStatusInfo, String> {
+    ytdlp::update_ytdlp().await
+}
+
+#[tauri::command]
 pub async fn install_ffmpeg() -> Result<String, String> {
     ytdlp::install_ffmpeg().await
 }

@@ -165,6 +165,24 @@ struct PickFolderResponse {
 }
 
 #[derive(Debug, Serialize)]
+struct DownloadSummaryItem {
+    id: i64,
+    file_name: String,
+    status: String,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    file_exist: bool,
+    url: String,
+    extension: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DownloadsListResponse {
+    ok: bool,
+    downloads: Vec<DownloadSummaryItem>,
+}
+
+#[derive(Debug, Serialize)]
 struct ChunkStatusItem {
     index: i64,
     downloaded_bytes: u64,
@@ -309,6 +327,9 @@ async fn handle_connection(mut stream: TcpStream) {
     match (method, path) {
         ("GET", "/ping") => {
             let _ = write_json(&mut stream, 200, true, "danDown bridge online", None).await;
+        }
+        ("GET", "/downloads") => {
+            handle_downloads_list(&mut stream).await;
         }
         ("GET", "/defaults") => {
             let payload = current_app_defaults();
@@ -806,6 +827,68 @@ async fn handle_status(stream: &mut TcpStream, download_id: i64) {
     };
 
     let _ = write_raw_json(stream, 200, &payload).await;
+}
+
+async fn handle_downloads_list(stream: &mut TcpStream) {
+    let Ok(mut list) = DownloadRepository::find_all(None).await else {
+        let _ = write_raw_json(
+            stream,
+            500,
+            &DownloadsListResponse {
+                ok: false,
+                downloads: Vec::new(),
+            },
+        )
+        .await;
+        return;
+    };
+
+    list.sort_by(|a, b| b.id.cmp(&a.id));
+    let reports = &Registry::get_state().reports;
+
+    let downloads = list
+        .into_iter()
+        .take(40)
+        .map(|d| {
+            let mut total_bytes = d.total_bytes.max(0) as u64;
+            let mut downloaded_bytes = d.downloaded_bytes.max(0) as u64;
+
+            if let Some(live) = aria2::get_live_progress(d.id) {
+                downloaded_bytes = live.downloaded_bytes;
+                if live.total_bytes > 0 {
+                    total_bytes = live.total_bytes;
+                }
+            } else if let Some(report) = reports.get(&d.id) {
+                downloaded_bytes = report.total_downloaded_bytes.load(Ordering::Relaxed);
+                if report.total_bytes > 0 {
+                    total_bytes = report.total_bytes;
+                }
+            } else if d.status == "completed" && total_bytes > 0 {
+                downloaded_bytes = total_bytes;
+            }
+
+            DownloadSummaryItem {
+                id: d.id,
+                file_name: d.file_name,
+                status: d.status,
+                downloaded_bytes,
+                total_bytes,
+                file_exist: d.file_exist,
+                url: d.url,
+                extension: d.extension,
+            }
+        })
+        .collect();
+
+    let _ = write_raw_json(
+        stream,
+        200,
+        &DownloadsListResponse {
+            ok: true,
+            downloads,
+        },
+    )
+    .await;
 }
 
 async fn handle_open(stream: &mut TcpStream, download_id: i64, mode: &str) {

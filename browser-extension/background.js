@@ -1,8 +1,10 @@
 const BRIDGE_BASE = 'http://127.0.0.1:17890';
+const actionApi = chrome.action || chrome.browserAction;
 const sessionStore = chrome.storage?.session || chrome.storage?.local;
 const MIN_CAPTURE_BYTES = 0; // Default 0 MB captures all sizes unless user sets a threshold
 const MIN_DIRECT_MEDIA_BYTES = 512 * 1024; // Ignore tiny segment chunks (< 512 KiB)
 const POPUP_DEDUPE_MS = 4000;
+let altBypassUntil = 0;
 
 const PLAYLIST_URL_RE = /\.(m3u8|mpd)(\?|#|$)/i;
 const PLAYLIST_MIME_RE = /(mpegurl|dash\+xml)/i;
@@ -721,6 +723,59 @@ async function notifyTabContent(tabId, items) {
   chrome.tabs.sendMessage(tabId, { type: 'MEDIA_DETECTED', items }).catch(() => {});
 }
 
+async function updateActionBadge(tabId) {
+  if (!actionApi?.setBadgeText) return;
+  try {
+    const prefs = await chrome.storage.local.get(DEFAULT_PREFS);
+    if (!prefs.autoIntercept) {
+      await actionApi.setBadgeText({ text: 'OFF' }).catch(() => {});
+      await actionApi.setBadgeBackgroundColor?.({ color: '#52525b' }).catch(() => {});
+      return;
+    }
+
+    let targetTabId = tabId;
+    if (typeof targetTabId !== 'number' || targetTabId < 0) {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      targetTabId = active?.id;
+    }
+    if (typeof targetTabId !== 'number' || targetTabId < 0) {
+      await actionApi.setBadgeText({ text: '' }).catch(() => {});
+      return;
+    }
+
+    const count = (tabMedia.get(targetTabId) || []).length;
+    await actionApi
+      .setBadgeText({ tabId: targetTabId, text: count > 0 ? String(count) : '' })
+      .catch(() => {});
+    if (count > 0) {
+      await actionApi
+        .setBadgeBackgroundColor?.({ tabId: targetTabId, color: '#2563eb' })
+        .catch(() => {});
+    }
+  } catch {
+    // ignore badge errors on closed tabs
+  }
+}
+
+async function pushPrefsPatchToBridge(bridgePatch) {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/defaults`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(600),
+    });
+    if (!res.ok) return;
+    const current = await res.json();
+    await fetch(`${BRIDGE_BASE}/defaults`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...current, ...bridgePatch }),
+      signal: AbortSignal.timeout(800),
+    });
+  } catch {
+    // bridge offline
+  }
+}
+
 async function recordMedia(tabId, url, type, referrer) {
   if (tabId < 0 || !/^https?:\/\//i.test(url)) return;
   const settings = await getSettings();
@@ -743,6 +798,7 @@ async function recordMedia(tabId, url, type, referrer) {
       if (list.length > 15) list.pop();
       tabMedia.set(tabId, list);
       notifyTabContent(tabId, list);
+      void updateActionBadge(tabId);
     })
     .catch(() => {});
 }
@@ -767,6 +823,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   ensureContextMenus();
   cleanupStaleWakeTabs(false);
   void syncVideoCookiesToBridge(true);
+  void updateActionBadge();
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -774,10 +831,12 @@ chrome.runtime.onStartup.addListener(() => {
   cleanupStaleWakeTabs(true);
   ensureContextMenus();
   void syncVideoCookiesToBridge(true);
+  void updateActionBadge();
 });
 
 cleanupStaleWakeTabs(false);
 void syncVideoCookiesToBridge(false);
+void updateActionBadge();
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabMedia.delete(tabId);
@@ -786,6 +845,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading') {
     tabMedia.delete(tabId);
+    void updateActionBadge(tabId);
   } else if (changeInfo.status === 'complete' && isVideoSiteUrl(tab?.url)) {
     void syncVideoCookiesToBridge(false);
   }
@@ -793,12 +853,19 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   try {
+    void updateActionBadge(tabId);
     const tab = await chrome.tabs.get(tabId);
     if (isVideoSiteUrl(tab?.url)) {
       void syncVideoCookiesToBridge(false);
     }
   } catch {
     // ignore transient tab errors
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.autoIntercept) {
+    void updateActionBadge();
   }
 });
 
@@ -830,9 +897,131 @@ chrome.webRequest.onHeadersReceived.addListener(
   ['responseHeaders'],
 );
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'GET_TAB_MEDIA') {
     sendResponse({ items: tabMedia.get(msg.tabId) || [] });
+    return true;
+  }
+
+  if (msg?.type === 'BYPASS_NEXT_DOWNLOAD') {
+    altBypassUntil = Date.now() + 3000;
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (msg?.type === 'REPORT_DOM_MEDIA') {
+    const tabId = sender?.tab?.id;
+    if (typeof tabId === 'number' && tabId >= 0 && msg.url) {
+      void recordMedia(tabId, msg.url, msg.kind || 'MEDIA', msg.referrer || sender?.tab?.url);
+    }
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (msg?.type === 'GET_POPUP_STATE') {
+    (async () => {
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      let hostname = '';
+      if (activeTab?.url && /^https?:\/\//i.test(activeTab.url)) {
+        try {
+          hostname = new URL(activeTab.url).hostname.toLowerCase();
+        } catch {
+          hostname = '';
+        }
+      }
+      const prefs = await getSettings();
+      const online = await isBridgeAlive(600);
+      const media = typeof activeTab?.id === 'number' ? tabMedia.get(activeTab.id) || [] : [];
+      return {
+        ok: true,
+        bridgeOnline: online,
+        tab: activeTab
+          ? {
+              id: activeTab.id,
+              url: activeTab.url || '',
+              title: activeTab.title || '',
+              hostname,
+            }
+          : null,
+        media,
+        prefs,
+      };
+    })()
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg?.type === 'DOWNLOAD_MEDIA_ITEM') {
+    (async () => {
+      const m = msg.item;
+      if (!m?.url) return { ok: false };
+      const prefs = await getSettings();
+      if (prefs.showPopup) {
+        await openCapturePopup({
+          url: m.url,
+          originalUrl: m.url,
+          referrer: m.referrer || msg.pageUrl || '',
+          title: m.title || msg.pageTitle || '',
+          kind: m.type || 'MEDIA',
+        });
+      } else {
+        await sendToDanDown({
+          url: m.url,
+          referrer: m.referrer || msg.pageUrl || '',
+          title: m.title || msg.pageTitle || '',
+        });
+      }
+      return { ok: true };
+    })()
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg?.type === 'TOGGLE_SITE_IGNORE') {
+    (async () => {
+      const host = String(msg.hostname || '')
+        .trim()
+        .toLowerCase();
+      if (!host) return { ok: false };
+      const prefs = await chrome.storage.local.get(DEFAULT_PREFS);
+      const currentList = Array.isArray(prefs.ignoredDomains) ? prefs.ignoredDomains : [];
+      const exists = currentList.some((d) => host === d || host.endsWith(`.${d}`));
+      const nextList = exists
+        ? currentList.filter((d) => !(host === d || host.endsWith(`.${d}`)))
+        : [...currentList, host];
+      await chrome.storage.local.set({ ignoredDomains: nextList });
+      lastDefaultsSyncAt = Date.now();
+      await pushPrefsPatchToBridge({ ext_ignored_domains: nextList });
+      const updated = await chrome.storage.local.get(DEFAULT_PREFS);
+      return { ok: true, prefs: updated };
+    })()
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (msg?.type === 'UPDATE_EXT_PREF') {
+    (async () => {
+      const key = String(msg.key || '');
+      const val = Boolean(msg.value);
+      const bridgeKeyMap = {
+        autoIntercept: 'ext_auto_intercept',
+        showPopup: 'ext_show_popup',
+        floatingButton: 'ext_floating_button',
+        selectionPill: 'ext_selection_pill',
+      };
+      if (!bridgeKeyMap[key]) return { ok: false };
+      await chrome.storage.local.set({ [key]: val });
+      lastDefaultsSyncAt = Date.now();
+      await pushPrefsPatchToBridge({ [bridgeKeyMap[key]]: val });
+      void updateActionBadge();
+      const updated = await chrome.storage.local.get(DEFAULT_PREFS);
+      return { ok: true, prefs: updated };
+    })()
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
 
@@ -902,7 +1091,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
-  if (msg?.type === 'OPEN_BATCH_FROM_TAB') {
+  if (msg?.type === 'OPEN_BATCH_FROM_TAB' || msg?.type === 'OPEN_BATCH_FOR_TAB') {
     (async () => {
       const items = await extractTabLinks(msg.tabId, msg.mode || 'all', '', msg.pageUrl);
       if (items.length === 0) {
@@ -1091,6 +1280,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 chrome.downloads.onCreated.addListener(async (item) => {
   if (Date.now() < browserStartupGraceUntil) return;
+  if (Date.now() < altBypassUntil) return;
   if (!item || (item.state && item.state !== 'in_progress')) return;
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
   if (item.startTime) {

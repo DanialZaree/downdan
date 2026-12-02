@@ -92,6 +92,7 @@ export default function SettingsPage() {
   const [checkingAria2, setCheckingAria2] = useState(false);
   const [ytdlpStatus, setYtdlpStatus] = useState<YtdlpStatusInfo | null>(null);
   const [checkingYtdlp, setCheckingYtdlp] = useState(false);
+  const [updatingYtdlp, setUpdatingYtdlp] = useState(false);
   const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
   const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('16');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
@@ -853,6 +854,30 @@ export default function SettingsPage() {
                 {installingFfmpeg ? 'Installing FFmpeg…' : 'Install FFmpeg'}
               </Button>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              disabled={updatingYtdlp}
+              onClick={async () => {
+                setUpdatingYtdlp(true);
+                try {
+                  const status = await invoke<YtdlpStatusInfo>('update_ytdlp');
+                  setYtdlpStatus(status);
+                  toast.success(
+                    status.version ? `yt-dlp updated to ${status.version}` : 'yt-dlp updated',
+                  );
+                } catch (err) {
+                  toast.error('yt-dlp update failed', { description: String(err) });
+                } finally {
+                  setUpdatingYtdlp(false);
+                }
+              }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${updatingYtdlp ? 'animate-spin' : ''}`} />
+              {updatingYtdlp ? 'Updating…' : 'Update yt-dlp'}
+            </Button>
             <Button
               type="button"
               variant="outline"

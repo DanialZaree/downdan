@@ -171,6 +171,12 @@ pub async fn compute_checksums(path: &Path) -> Result<FileChecksumDto, String> {
     })
 }
 
+pub fn sha256_bytes_hex(bytes: &[u8]) -> String {
+    let mut sha256 = Sha256::new();
+    sha256.update(bytes);
+    sha256.finalize_hex()
+}
+
 #[cfg(test)]
 mod tests {
     use super::Sha256;

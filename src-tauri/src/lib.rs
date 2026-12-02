@@ -196,6 +196,7 @@ pub async fn run() {
             command::set_global_speed_limit,
             command::execute_post_download_action,
             command::check_ytdlp_status,
+            command::update_ytdlp,
             command::install_ffmpeg,
             command::probe_video_formats,
             command::download_video_with_ytdlp,
