@@ -703,6 +703,11 @@ pub async fn check_ytdlp_status(custom_path: Option<String>) -> YtdlpStatusInfo 
 }
 
 #[tauri::command]
+pub async fn install_ffmpeg() -> Result<String, String> {
+    ytdlp::install_ffmpeg().await
+}
+
+#[tauri::command]
 pub async fn probe_video_formats(
     url: String,
     custom_path: Option<String>,
@@ -721,6 +726,8 @@ pub async fn download_video_with_ytdlp(
     custom_path: Option<String>,
     cookies_browser: Option<String>,
     cookies_file: Option<String>,
+    extractor_args: Option<String>,
+    estimated_size: Option<u64>,
 ) -> Result<i64, String> {
     ytdlp::start_ytdlp_download(
         url,
@@ -730,6 +737,8 @@ pub async fn download_video_with_ytdlp(
         custom_path,
         cookies_browser,
         cookies_file,
+        extractor_args,
+        estimated_size,
     )
     .await
 }

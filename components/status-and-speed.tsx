@@ -169,7 +169,7 @@ function StatusAndSpeed({
             'animate-pulse': totalBytes <= 0 && isDownloading,
           })}
           style={{
-            width: `${totalBytes <= 0 && isDownloading ? 100 : progress}%`,
+            width: `${totalBytes <= 0 && isDownloading ? 22 : progress}%`,
             backgroundColor: fillColor,
           }}
         />

@@ -70,8 +70,33 @@ async function syncBridgeDefaults(force = false) {
   }
 }
 
-async function syncVideoCookiesToBridge() {
+let lastCookieSyncAt = 0;
+
+function isVideoSiteUrl(rawUrl) {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return [
+      'youtube.com',
+      'youtu.be',
+      'twitch.tv',
+      'x.com',
+      'twitter.com',
+      'instagram.com',
+      'tiktok.com',
+      'vimeo.com',
+      'soundcloud.com',
+    ].some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
+
+async function syncVideoCookiesToBridge(force = false) {
   if (!chrome.cookies?.getAll) return;
+  const now = Date.now();
+  if (!force && now - lastCookieSyncAt < 15_000) return;
+  lastCookieSyncAt = now;
   try {
     const all = await chrome.cookies.getAll({});
     const suffixes = [
@@ -741,23 +766,39 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
   ensureContextMenus();
   cleanupStaleWakeTabs(false);
+  void syncVideoCookiesToBridge(true);
 });
 
 chrome.runtime.onStartup.addListener(() => {
   browserStartupGraceUntil = Date.now() + 8000;
   cleanupStaleWakeTabs(true);
   ensureContextMenus();
+  void syncVideoCookiesToBridge(true);
 });
 
 cleanupStaleWakeTabs(false);
+void syncVideoCookiesToBridge(false);
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabMedia.delete(tabId);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading') {
     tabMedia.delete(tabId);
+  } else if (changeInfo.status === 'complete' && isVideoSiteUrl(tab?.url)) {
+    void syncVideoCookiesToBridge(false);
+  }
+});
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (isVideoSiteUrl(tab?.url)) {
+      void syncVideoCookiesToBridge(false);
+    }
+  } catch {
+    // ignore transient tab errors
   }
 });
 

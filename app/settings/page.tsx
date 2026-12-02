@@ -55,6 +55,7 @@ interface YtdlpStatusInfo {
   available: boolean;
   binary_path: string | null;
   version: string | null;
+  ffmpeg_available: boolean;
   message: string;
 }
 
@@ -91,6 +92,7 @@ export default function SettingsPage() {
   const [checkingAria2, setCheckingAria2] = useState(false);
   const [ytdlpStatus, setYtdlpStatus] = useState<YtdlpStatusInfo | null>(null);
   const [checkingYtdlp, setCheckingYtdlp] = useState(false);
+  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
   const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('16');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
 
@@ -816,7 +818,7 @@ export default function SettingsPage() {
                 }`}
               />
               {ytdlpStatus.available
-                ? `yt-dlp ${ytdlpStatus.version || 'ready'}`
+                ? `yt-dlp ${ytdlpStatus.version || 'ready'} · ${ytdlpStatus.ffmpeg_available ? 'FFmpeg ready' : 'FFmpeg missing'}`
                 : 'yt-dlp not found'}
             </span>
           )}
@@ -827,6 +829,30 @@ export default function SettingsPage() {
             title="Built-in video extractor"
             description="Bundled yt-dlp engine for YouTube, Twitch, X, Instagram, TikTok, Vimeo, and HLS/DASH — no external download required"
           >
+            {ytdlpStatus && !ytdlpStatus.ffmpeg_available && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                disabled={installingFfmpeg}
+                onClick={async () => {
+                  setInstallingFfmpeg(true);
+                  try {
+                    await invoke<string>('install_ffmpeg');
+                    toast.success('FFmpeg installed cleanly');
+                    void refreshYtdlpStatus('');
+                  } catch (err) {
+                    toast.error('FFmpeg install failed', { description: String(err) });
+                  } finally {
+                    setInstallingFfmpeg(false);
+                  }
+                }}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${installingFfmpeg ? 'animate-spin' : ''}`} />
+                {installingFfmpeg ? 'Installing FFmpeg…' : 'Install FFmpeg'}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"

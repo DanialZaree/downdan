@@ -11,6 +11,7 @@ use std::{
 use log::{debug, warn};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -66,11 +67,53 @@ static APP_DEFAULTS: Lazy<RwLock<AppDefaultsPayload>> =
 
 static EXTENSION_COOKIES: Lazy<RwLock<String>> = Lazy::new(|| RwLock::new(String::new()));
 
+fn persisted_cookies_path() -> Option<std::path::PathBuf> {
+    Registry::get_state()
+        .app_handle
+        .path()
+        .app_local_data_dir()
+        .ok()
+        .map(|d| d.join("ext_cookies.txt"))
+}
+
 pub fn get_extension_netscape_cookies() -> String {
-    EXTENSION_COOKIES
-        .read()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+    if let Ok(guard) = EXTENSION_COOKIES.read() {
+        if !guard.trim().is_empty() {
+            return guard.clone();
+        }
+    }
+    if let Some(path) = persisted_cookies_path() {
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let fresh = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age < Duration::from_secs(30 * 24 * 3600));
+            if fresh {
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    if !content.trim().is_empty() {
+                        if let Ok(mut guard) = EXTENSION_COOKIES.write() {
+                            *guard = content.clone();
+                        }
+                        return content;
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn save_session_cookies(netscape_cookies: String) {
+    if let Some(path) = persisted_cookies_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, netscape_cookies.as_bytes());
+    }
+    if let Ok(mut guard) = EXTENSION_COOKIES.write() {
+        *guard = netscape_cookies;
+    }
 }
 
 pub fn current_app_defaults() -> AppDefaultsPayload {
@@ -317,9 +360,7 @@ async fn handle_connection(mut stream: TcpStream) {
         ("POST", "/cookies") => {
             let body = &buf[header_end..buf.len().min(header_end + content_length)];
             if let Ok(parsed) = serde_json::from_slice::<CookiesSyncPayload>(body) {
-                if let Ok(mut guard) = EXTENSION_COOKIES.write() {
-                    *guard = parsed.netscape_cookies;
-                }
+                save_session_cookies(parsed.netscape_cookies);
                 let _ = write_json(&mut stream, 200, true, "Cookies synced", None).await;
             } else {
                 let _ = write_json(&mut stream, 400, false, "Invalid cookies payload", None).await;

@@ -40,6 +40,8 @@ interface VideoProbeInfo {
   thumbnail: string | null;
   webpage_url: string;
   resolved_cookies_source?: string | null;
+  resolved_extractor_args?: string | null;
+  ffmpeg_available?: boolean;
   formats: VideoFormatOption[];
 }
 
@@ -77,12 +79,13 @@ export function VideoQualityDialog({
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<VideoProbeInfo | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
-  const [selectedFormatId, setSelectedFormatId] = useState('bestvideo+bestaudio/best');
+  const [selectedFormatId, setSelectedFormatId] = useState('bv*+ba[ext=m4a]/bv*+ba/b');
   const [saveDir, setSaveDir] = useState('');
   const [targetQueueId, setTargetQueueId] = useState(selectedQueueId || '');
   const [cookiesBrowser, setCookiesBrowser] = useState('auto');
   const [cookiesFile, setCookiesFile] = useState('');
   const [probeTrigger, setProbeTrigger] = useState(0);
+  const [installingFfmpeg, setInstallingFfmpeg] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -155,6 +158,19 @@ export function VideoQualityDialog({
     }
   };
 
+  const handleInstallFfmpeg = async () => {
+    setInstallingFfmpeg(true);
+    try {
+      await invoke<string>('install_ffmpeg');
+      toast.success('FFmpeg installed — reloading HD formats');
+      setProbeTrigger((n) => n + 1);
+    } catch (err) {
+      toast.error('FFmpeg install failed', { description: String(err) });
+    } finally {
+      setInstallingFfmpeg(false);
+    }
+  };
+
   const handleDownload = async () => {
     const settings = getAppSettings();
     let effectiveBrowser = cookiesBrowser;
@@ -166,6 +182,7 @@ export function VideoQualityDialog({
       effectiveFile = resolved.slice('file:'.length);
     }
 
+    const selectedFormat = probe?.formats.find((f) => f.format_id === selectedFormatId);
     setSubmitting(true);
     try {
       const downloadId = await invoke<number>('download_video_with_ytdlp', {
@@ -176,6 +193,8 @@ export function VideoQualityDialog({
         customPath: settings.ytdlpPath || null,
         cookiesBrowser: effectiveBrowser || null,
         cookiesFile: effectiveFile || null,
+        extractorArgs: probe?.resolved_extractor_args || null,
+        estimatedSize: selectedFormat?.filesize ?? null,
       });
       if (targetQueueId && typeof downloadId === 'number') {
         assignDownloadsToQueue(targetQueueId, [downloadId]);
@@ -224,7 +243,7 @@ export function VideoQualityDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="auto">Auto (Extension / Browser)</SelectItem>
+                    <SelectItem value="auto">Auto</SelectItem>
                     <SelectItem value="firefox">Firefox</SelectItem>
                     <SelectItem value="edge">Microsoft Edge</SelectItem>
                     <SelectItem value="brave">Brave</SelectItem>
@@ -300,7 +319,7 @@ export function VideoQualityDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="auto">Auto cookies</SelectItem>
+                  <SelectItem value="auto">Auto</SelectItem>
                   <SelectItem value="firefox">Firefox</SelectItem>
                   <SelectItem value="edge">Microsoft Edge</SelectItem>
                   <SelectItem value="brave">Brave</SelectItem>
@@ -310,6 +329,25 @@ export function VideoQualityDialog({
                 </SelectContent>
               </Select>
             </div>
+
+            {probe.ffmpeg_available === false && (
+              <div className="border-border bg-background/70 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs">
+                <span className="text-muted-foreground">
+                  FFmpeg needed for 1080p/4K video+audio merging
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 shrink-0 gap-1.5 px-2.5 text-[11px]"
+                  disabled={installingFfmpeg}
+                  onClick={handleInstallFfmpeg}
+                >
+                  {installingFfmpeg && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {installingFfmpeg ? 'Installing…' : 'Install FFmpeg'}
+                </Button>
+              </div>
+            )}
 
             <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
               {probe.formats.map((fmt) => {

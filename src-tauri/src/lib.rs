@@ -196,6 +196,7 @@ pub async fn run() {
             command::set_global_speed_limit,
             command::execute_post_download_action,
             command::check_ytdlp_status,
+            command::install_ffmpeg,
             command::probe_video_formats,
             command::download_video_with_ytdlp,
             commands::engine_get_version,
@@ -244,6 +245,11 @@ pub async fn run() {
             });
 
             bridge::spawn_browser_bridge();
+            tokio::spawn(async {
+                if let Err(err) = crate::ytdlp::install_ffmpeg().await {
+                    log::debug!("background ffmpeg install skipped: {err}");
+                }
+            });
             command::ensure_default_startup(app.app_handle());
 
             if is_silent_wake && TRAY_AVAILABLE.load(Ordering::SeqCst) {
@@ -257,6 +263,9 @@ pub async fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
                 if TRAY_AVAILABLE.load(Ordering::SeqCst) {
                     // Minimize to system tray so active downloads continue in the background.
                     api.prevent_close();

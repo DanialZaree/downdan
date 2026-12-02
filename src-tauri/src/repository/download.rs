@@ -303,6 +303,25 @@ GROUP BY d.id;
         Ok(())
     }
 
+    pub async fn update_file_location(
+        id: i64,
+        file_path: &str,
+        file_name: &str,
+        extension: &str,
+    ) -> anyhow::Result<()> {
+        let pool = Registry::get_pool();
+        sqlx::query(
+            "UPDATE downloads SET file_path = ?, file_name = ?, extension = ?, modified_at = CURRENT_TIMESTAMP WHERE id = ?",
+        )
+        .bind(file_path)
+        .bind(file_name)
+        .bind(extension)
+        .bind(id)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn delete(id: i64) -> anyhow::Result<String> {
         let pool = Registry::get_pool();
         let record = sqlx::query!("DELETE FROM downloads WHERE id = ? RETURNING file_path", id)
