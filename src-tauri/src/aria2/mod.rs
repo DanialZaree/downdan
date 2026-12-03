@@ -69,6 +69,19 @@ pub fn get_live_progress(download_id: i64) -> Option<LiveProgress> {
     LIVE_PROGRESS.get(&download_id).map(|v| *v)
 }
 
+/// Returns `(downloaded_bytes, total_bytes)` pairs for all active `aria2c` downloads.
+pub fn snapshot_active_progress() -> Vec<(u64, u64)> {
+    ACTIVE_GIDS
+        .iter()
+        .map(|entry| {
+            LIVE_PROGRESS
+                .get(entry.key())
+                .map(|p| (p.downloaded_bytes, p.total_bytes))
+                .unwrap_or((0, 0))
+        })
+        .collect()
+}
+
 /// Registers the bundled `aria2c` sidecar's `Aria2Client` so all downloads reuse
 /// the same daemon without spawning a second `aria2c` process.
 pub async fn register_sidecar_client(client: Aria2Client) {

@@ -913,7 +913,7 @@ export default function SettingsPage() {
         <div className="bg-card border-border divide-border divide-y rounded-xl border">
           <SettingRow
             title="Chrome / Edge / Firefox extension"
-            description="Load unpacked from browser-extension/ (manifest v0.6.5 works on Chromium and Firefox 115+)"
+            description="Load unpacked from browser-extension/ (v0.7.1; use manifest.firefox.json on Firefox 115+)"
           >
             <Button
               type="button"
@@ -946,7 +946,7 @@ export default function SettingsPage() {
           </SettingRow>
 
           <SettingRow
-            title="Show IDM capture dialog"
+            title="Show capture confirmation dialog"
             description="Ask for save path, filename, and connections before starting"
           >
             <Switch

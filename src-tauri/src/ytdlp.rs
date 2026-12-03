@@ -72,6 +72,15 @@ struct SpeedAndRemaining {
 }
 
 static YTDLP_ACTIVE: Lazy<DashMap<i64, CancellationToken>> = Lazy::new(DashMap::new);
+static YTDLP_PROGRESS: Lazy<DashMap<i64, (u64, u64)>> = Lazy::new(DashMap::new);
+
+/// Returns `(downloaded_bytes, total_bytes)` pairs for all active `yt-dlp` downloads.
+pub fn snapshot_active_progress() -> Vec<(u64, u64)> {
+    YTDLP_PROGRESS
+        .iter()
+        .map(|entry| *entry.value())
+        .collect()
+}
 static FFMPEG_INSTALL_LOCK: Lazy<tokio::sync::Mutex<()>> =
     Lazy::new(|| tokio::sync::Mutex::new(()));
 static YTDLP_UPDATE_LOCK: Lazy<tokio::sync::Mutex<()>> =
@@ -102,7 +111,12 @@ fn kill_process_tree(pid: Option<u32>) {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = pid;
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -209,6 +223,24 @@ pub fn find_ytdlp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
 
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut fallback_dirs = vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            fallback_dirs.push(PathBuf::from(home).join(".local").join("bin"));
+        }
+        for dir in fallback_dirs {
             let candidate = dir.join(bin_name);
             if candidate.is_file() {
                 return Some(candidate);
@@ -494,17 +526,22 @@ pub async fn install_ffmpeg() -> Result<String, String> {
 
     #[cfg(target_os = "macos")]
     {
-        let status = Command::new("brew")
-            .args(["install", "ffmpeg"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await
-            .map_err(|_| "Install FFmpeg via Homebrew (`brew install ffmpeg`)".to_string())?;
-        if status.success() {
-            if let Some(dir) = find_ffmpeg_dir() {
-                return Ok(dir.to_string_lossy().into_owned());
+        let brew_bins = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "brew"];
+        for brew_cmd in brew_bins {
+            let Ok(status) = Command::new(brew_cmd)
+                .args(["install", "ffmpeg"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .await
+            else {
+                continue;
+            };
+            if status.success() {
+                if let Some(dir) = find_ffmpeg_dir() {
+                    return Ok(dir.to_string_lossy().into_owned());
+                }
             }
         }
         return Err("Install FFmpeg via Homebrew (`brew install ffmpeg`)".to_string());
@@ -1344,6 +1381,7 @@ fn parse_ytdlp_progress_line(line: &str) -> Option<(u64, u64, u64, u64)> {
 }
 
 pub fn cancel_ytdlp_download(download_id: i64) -> bool {
+    YTDLP_PROGRESS.remove(&download_id);
     if let Some((_, token)) = YTDLP_ACTIVE.remove(&download_id) {
         token.cancel();
         true
@@ -1541,6 +1579,7 @@ async fn spawn_ytdlp_worker(
         .ok()
         .map(|d| d.total_bytes.max(0) as u64)
         .unwrap_or(0);
+    YTDLP_PROGRESS.insert(download_id, (0, existing_total));
 
     tokio::spawn(async move {
         let js_args = collect_js_runtime_args();
@@ -1782,6 +1821,7 @@ async fn spawn_ytdlp_worker(
                                     .await;
                                 }
                             }
+                            YTDLP_PROGRESS.insert(download_id, (agg_dl, known_total));
                             if agg_dl > 0 {
                                 Emitter::emit_event(
                                     &format!("downloaded_bytes_{download_id}"),
@@ -1967,6 +2007,7 @@ async fn spawn_ytdlp_worker(
         }
 
         YTDLP_ACTIVE.remove(&download_id);
+        YTDLP_PROGRESS.remove(&download_id);
 
         match final_outcome {
             Ok(()) => {

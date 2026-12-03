@@ -168,7 +168,7 @@ impl DownloadActions for Registry {
                 download_history: Mutex::new(VecDeque::with_capacity(10)),
                 wrote_history: Mutex::new(VecDeque::with_capacity(10)),
                 chunks_wrote_bytes,
-                total_bytes: download.total_bytes as u64,
+                total_bytes: download.total_bytes.max(0) as u64,
                 speed_bps: AtomicU64::new(0),
                 last_update_downloaded_bytes: AtomicU64::new(download.downloaded_bytes as u64),
                 stable_speed: AtomicBool::new(false),

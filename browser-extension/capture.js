@@ -56,7 +56,7 @@ const copyFeedbackEl = document.getElementById('copy-feedback');
 const p2StatusBadgeEl = document.getElementById('p2-status-badge');
 const p2StatusTextEl = document.getElementById('p2-status-text');
 
-const uibrikSubEl = document.getElementById('uibrik-sub');
+const p2ProgressSubEl = document.getElementById('p2-progress-sub');
 const p2BarFillEl = document.getElementById('p2-bar-fill');
 const p2BarPctEl = document.getElementById('p2-bar-pct');
 
@@ -776,7 +776,7 @@ function enterProgressView(downloadId) {
 
   if (captureData?.totalBytes > 0) {
     cachedState.total = captureData.totalBytes;
-    uibrikSubEl.textContent = `0.0 of ${(captureData.totalBytes / (1024 * 1024)).toFixed(1)} MB`;
+    p2ProgressSubEl.textContent = `0.0 of ${(captureData.totalBytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   fitWindowToContent(640, true);
@@ -971,9 +971,9 @@ function renderProgress(data) {
   if (total > 0) {
     const suffix =
       isDownloading && etaLabel !== '--' ? ` · ${etaLabel} left` : isPaused ? ' · Paused' : '';
-    uibrikSubEl.textContent = `${curMB} of ${totMB} MB${suffix}`;
+    p2ProgressSubEl.textContent = `${curMB} of ${totMB} MB${suffix}`;
   } else {
-    uibrikSubEl.textContent = `${curMB} MB`;
+    p2ProgressSubEl.textContent = `${curMB} MB`;
   }
 
   p2BarFillEl.style.width = `${pct.toFixed(2)}%`;

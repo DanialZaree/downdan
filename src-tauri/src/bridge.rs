@@ -1,6 +1,6 @@
 //! Local-only HTTP bridge (`127.0.0.1:17890`) used by the danDown Browser Extension
 //! to probe URLs, hand off intercepted downloads, query live download & chunk progress,
-//! and control pause/resume/cancel/open actions directly from the IDM-style popup.
+//! and control pause/resume/cancel/open actions directly from the capture popup.
 
 use std::{
     collections::HashMap,

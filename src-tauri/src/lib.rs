@@ -12,6 +12,7 @@ use log::warn;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    window::{ProgressBarState, ProgressBarStatus},
     Manager, RunEvent,
 };
 
@@ -108,7 +109,92 @@ fn show_main_window(app: &tauri::AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        let state = aggregate_taskbar_progress();
+        apply_taskbar_progress(&window, state);
     }
+}
+
+/// Computes aggregate progress across the native Rust engine, `aria2c`, and `yt-dlp`.
+/// Returns `(mode, progress_percent)` where `mode`: `0` = none, `1` = normal, `2` = indeterminate.
+fn aggregate_taskbar_progress() -> (u8, Option<u64>) {
+    let mut downloaded_sum: u64 = 0;
+    let mut total_sum: u64 = 0;
+    let mut active_count: usize = 0;
+
+    let reports = &Registry::get_state().reports;
+    for entry in reports.iter() {
+        active_count += 1;
+        let dl = entry.value().total_downloaded_bytes.load(Ordering::Relaxed);
+        let tot = entry.value().total_bytes;
+        if tot > 0 {
+            downloaded_sum = downloaded_sum.saturating_add(dl.min(tot));
+            total_sum = total_sum.saturating_add(tot);
+        }
+    }
+
+    for (dl, tot) in aria2::snapshot_active_progress() {
+        active_count += 1;
+        if tot > 0 {
+            downloaded_sum = downloaded_sum.saturating_add(dl.min(tot));
+            total_sum = total_sum.saturating_add(tot);
+        }
+    }
+
+    for (dl, tot) in ytdlp::snapshot_active_progress() {
+        active_count += 1;
+        if tot > 0 {
+            downloaded_sum = downloaded_sum.saturating_add(dl.min(tot));
+            total_sum = total_sum.saturating_add(tot);
+        }
+    }
+
+    if active_count == 0 {
+        return (0, None);
+    }
+
+    if total_sum > 0 {
+        let pct = ((downloaded_sum as u128 * 100) / total_sum as u128).clamp(1, 100) as u64;
+        (1, Some(pct))
+    } else {
+        (2, None)
+    }
+}
+
+fn apply_taskbar_progress(window: &tauri::WebviewWindow, state: (u8, Option<u64>)) {
+    let pb = match state.0 {
+        1 => ProgressBarState {
+            status: Some(ProgressBarStatus::Normal),
+            progress: state.1,
+        },
+        2 => ProgressBarState {
+            status: Some(ProgressBarStatus::Indeterminate),
+            progress: None,
+        },
+        _ => ProgressBarState {
+            status: Some(ProgressBarStatus::None),
+            progress: None,
+        },
+    };
+    let _ = window.set_progress_bar(pb);
+}
+
+fn spawn_taskbar_progress_loop(app_handle: tauri::AppHandle) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(400));
+        let mut last_state: Option<(u8, Option<u64>)> = None;
+
+        loop {
+            interval.tick().await;
+            let state = aggregate_taskbar_progress();
+            if last_state == Some(state) {
+                continue;
+            }
+            if let Some(window) = app_handle.get_webview_window("main") {
+                apply_taskbar_progress(&window, state);
+            }
+            last_state = Some(state);
+        }
+    });
 }
 
 fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -246,6 +332,7 @@ pub async fn run() {
             });
 
             bridge::spawn_browser_bridge();
+            spawn_taskbar_progress_loop(app.app_handle().clone());
             tokio::spawn(async {
                 if let Err(err) = crate::ytdlp::install_ffmpeg().await {
                     log::debug!("background ffmpeg install skipped: {err}");

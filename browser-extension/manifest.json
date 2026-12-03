@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "danDown Download Manager Integration",
-  "version": "0.7.0",
-  "description": "IDM-style download confirmation popup, toolbar status panel, automatic download interception, selected/all link batch downloader, and floating video/audio stream downloader for danDown.",
+  "version": "0.7.1",
+  "description": "Capture and manage browser downloads with an interactive confirmation dialog, toolbar status panel, batch link grabber, and media stream detector for danDown.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -15,7 +15,8 @@
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
-      "48": "icons/icon48.png"
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
     }
   },
   "permissions": [
@@ -31,8 +32,7 @@
   ],
   "host_permissions": ["<all_urls>"],
   "background": {
-    "service_worker": "background.js",
-    "scripts": ["background.js"]
+    "service_worker": "background.js"
   },
   "content_scripts": [
     {

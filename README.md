@@ -29,7 +29,7 @@
 
 - **Dual-Engine Downloads** — multi-threaded chunked Rust engine alongside bundled `aria2c` supporting HTTP/HTTPS, FTP/SFTP, Magnet links, and `.torrent` files.
 - **Named Download Queues & Smart Batch Import** — organize downloads into custom queues and paste random text, Markdown, or copied rich HTML links to extract, filter, and batch-queue URLs.
-- **Background Browser Extension (`browser-extension/`)** — automatic download interception, IDM-style capture dialog, left-click selection pill for multi-link downloads, floating video/audio stream button, and redirected/signed CDN filename detection.
+- **Background Browser Extension (`browser-extension/`)** — automatic download interception, interactive capture dialog, left-click selection pill for multi-link downloads, floating video/audio stream button, and redirected/signed CDN filename detection.
 - **Live Telemetry & Crash-Safe Persistence** — real-time Internet & Disk I/O chart, SQLite-backed resumable state, automatic retry with exponential backoff, proxy/auth/custom header/cookie support, speed limits, and scheduled downloads.
 - **Tray Background Mode, Auto-Startup & Online Updater** — minimizes cleanly to the system tray, optionally starts with your OS, and checks GitHub Releases for new versions in-app.
 

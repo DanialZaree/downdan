@@ -15,7 +15,7 @@ const SEGMENT_URL_RE =
 
 // Per-tab detected media streams: Map<tabId, Array<{ url, type, title, referrer, seenAt }>>
 const tabMedia = new Map();
-// Short-lived bypass set when user clicks "Browser Download" in the IDM popup
+// Short-lived bypass set when user clicks "Browser Download" in the capture dialog
 const browserBypassUrls = new Set();
 // Bounded set of download IDs already handled to avoid duplicate processing
 const handledDownloadIds = new Set();

@@ -26,7 +26,6 @@ const eslintConfig = [
     ignores: [
       'browser-extension/',
       'components/ui/',
-      'components/uibrik/',
       'node_modules/',
       '.pnp/',
       '.next/',
