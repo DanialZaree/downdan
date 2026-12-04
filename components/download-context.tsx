@@ -20,7 +20,7 @@ import {
   updateQueue,
   type DownloadQueue,
 } from '@/lib/queues';
-import { labelForMime } from '@/utils/mime-utils';
+import { labelForMime, resolveEffectiveMime } from '@/utils/mime-utils';
 
 import { Status, type DownloadType } from './types';
 
@@ -79,8 +79,6 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
   const [queues, setQueues] = useState<DownloadQueue[]>([]);
   const [selectedQueueId, setSelectedQueueIdState] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-
-  const norm = (mime?: string) => (mime || 'application/octet-stream').toLowerCase();
 
   useEffect(() => {
     setQueues(getQueues());
@@ -279,7 +277,11 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     }
     if (!selectedMimeType) return downloads;
     const selectedCategory = labelForMime(selectedMimeType);
-    return downloads.filter((d) => labelForMime(norm(d.content_type)) === selectedCategory);
+    return downloads.filter(
+      (d) =>
+        labelForMime(resolveEffectiveMime(d.content_type, d.file_name, d.extension)) ===
+        selectedCategory,
+    );
   }, [downloads, queues, selectedMimeType, selectedQueueId]);
 
   return (

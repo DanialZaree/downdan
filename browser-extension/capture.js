@@ -366,31 +366,144 @@ function getExtension(name, url) {
 function classifyExtension(ext, mime) {
   const k = (mime || '').toLowerCase();
   if (
-    ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso'].includes(ext) ||
+    [
+      'zip',
+      'rar',
+      '7z',
+      'tar',
+      'gz',
+      'tgz',
+      'bz2',
+      'tbz2',
+      'xz',
+      'txz',
+      'zst',
+      'lz4',
+      'iso',
+      'img',
+      'cab',
+      'torrent',
+    ].includes(ext) ||
     k.includes('rar') ||
     k.includes('zip')
   ) {
     return { category: 'Compressed', icon: 'archive' };
   }
   if (
-    ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'wmv', 'm3u8', 'mpd'].includes(ext) ||
+    [
+      'mp4',
+      'mkv',
+      'webm',
+      'mov',
+      'avi',
+      'flv',
+      'wmv',
+      'm4v',
+      'ts',
+      'm2ts',
+      'vob',
+      '3gp',
+      'ogv',
+      'mpg',
+      'mpeg',
+      'm3u8',
+      'mpd',
+    ].includes(ext) ||
     k.startsWith('video/')
   ) {
     return { category: 'Video', icon: 'video' };
   }
-  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus'].includes(ext) || k.startsWith('audio/')) {
+  if (
+    [
+      'mp3',
+      'wav',
+      'flac',
+      'aac',
+      'ogg',
+      'm4a',
+      'opus',
+      'wma',
+      'aiff',
+      'alac',
+      'mid',
+      'midi',
+    ].includes(ext) ||
+    k.startsWith('audio/')
+  ) {
     return { category: 'Music', icon: 'audio' };
   }
-  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'apk'].includes(ext)) {
+  if (
+    [
+      'exe',
+      'msi',
+      'msix',
+      'appx',
+      'dmg',
+      'pkg',
+      'deb',
+      'rpm',
+      'appimage',
+      'apk',
+      'aab',
+      'bat',
+      'sh',
+      'run',
+    ].includes(ext)
+  ) {
     return { category: 'Programs', icon: 'program' };
   }
   if (
-    ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'epub', 'rtf'].includes(ext)
+    [
+      'pdf',
+      'doc',
+      'docx',
+      'odt',
+      'rtf',
+      'xls',
+      'xlsx',
+      'ods',
+      'csv',
+      'ppt',
+      'pptx',
+      'odp',
+      'txt',
+      'md',
+      'markdown',
+      'epub',
+      'mobi',
+      'azw3',
+      'json',
+      'xml',
+      'yaml',
+      'yml',
+      'toml',
+      'sql',
+    ].includes(ext)
   ) {
     return { category: 'Documents', icon: 'document' };
   }
   if (
-    ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(ext) ||
+    [
+      'png',
+      'jpg',
+      'jpeg',
+      'jfif',
+      'gif',
+      'webp',
+      'svg',
+      'bmp',
+      'ico',
+      'avif',
+      'heic',
+      'heif',
+      'tif',
+      'tiff',
+      'raw',
+      'cr2',
+      'nef',
+      'arw',
+      'dng',
+    ].includes(ext) ||
     k.startsWith('image/')
   ) {
     return { category: 'Images', icon: 'image' };

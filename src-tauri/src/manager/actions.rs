@@ -80,15 +80,23 @@ fn category_subfolder(file_name: &str) -> &'static str {
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "exe" | "msi" | "dmg" | "pkg" | "deb" | "rpm" | "appimage" | "apk" => "Programs",
-        "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "iso" | "torrent" => "Archives",
-        "mp4" | "mkv" | "webm" | "mov" | "avi" | "flv" | "wmv" | "m4v" => "Video",
-        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "opus" => "Audio",
-        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "csv" | "epub" => {
-            "Documents"
-        }
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "ico" => "Images",
-        _ => "Other",
+        "mp4" | "mkv" | "webm" | "mov" | "avi" | "flv" | "wmv" | "m4v" | "ts" | "m2ts"
+        | "vob" | "3gp" | "ogv" | "mpg" | "mpeg" | "m3u8" | "mpd" => "video",
+        "png" | "jpg" | "jpeg" | "jfif" | "webp" | "gif" | "svg" | "bmp" | "ico" | "avif"
+        | "heic" | "heif" | "tif" | "tiff" | "raw" | "cr2" | "nef" | "arw" | "dng" => "img",
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "opus" | "wma" | "aiff" | "alac"
+        | "mid" | "midi" => "audio",
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "tbz2" | "xz" | "txz"
+        | "zst" | "lz4" | "iso" | "img" | "cab" | "torrent" => "archives",
+        "exe" | "msi" | "msix" | "appx" | "dmg" | "pkg" | "deb" | "rpm" | "appimage"
+        | "apk" | "aab" | "bat" | "sh" | "run" | "bin" => "programs",
+        "pdf" | "doc" | "docx" | "odt" | "rtf" | "xls" | "xlsx" | "ods" | "csv" | "ppt"
+        | "pptx" | "odp" | "txt" | "md" | "markdown" | "epub" | "mobi" | "azw3" | "json"
+        | "jsonl" | "ndjson" | "xml" | "yaml" | "yml" | "toml" | "ini" | "sql" | "sqlite"
+        | "sqlite3" | "db" | "html" | "htm" | "css" | "scss" | "js" | "mjs" | "cjs"
+        | "tsx" | "jsx" | "py" | "rs" | "go" | "c" | "cpp" | "h" | "hpp"
+        | "java" | "cs" | "php" | "rb" => "documents",
+        _ => "other",
     }
 }
 

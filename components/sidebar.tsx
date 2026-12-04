@@ -37,7 +37,7 @@ import { getAppSettings } from '@/lib/app-settings';
 import { createQueue, deleteQueue, updateQueue } from '@/lib/queues';
 import { checkForAppUpdates, UPDATE_STATUS_EVENT, type UpdateCheckResult } from '@/lib/updater';
 import { cn } from '@/lib/utils';
-import { iconForMime, labelForMime } from '@/utils/mime-utils';
+import { iconForMime, labelForMime, resolveEffectiveMime } from '@/utils/mime-utils';
 
 import { useDownloads } from './download-context';
 import { Status } from './types';
@@ -114,7 +114,7 @@ export default function AppSidebar() {
 
   const mimeCounts = downloads.reduce(
     (acc, d) => {
-      const mime = (d.content_type || 'application/octet-stream').toLowerCase();
+      const mime = resolveEffectiveMime(d.content_type, d.file_name, d.extension);
       acc[mime] = (acc[mime] || 0) + 1;
       return acc;
     },

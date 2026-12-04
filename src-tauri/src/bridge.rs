@@ -48,7 +48,7 @@ impl Default for AppDefaultsPayload {
         Self {
             default_download_dir: None,
             chunk_count: 8,
-            auto_categorize_folders: false,
+            auto_categorize_folders: true,
             duplicate_policy: "rename".to_string(),
             global_speed_limit_kbps: 0,
             ext_auto_intercept: true,

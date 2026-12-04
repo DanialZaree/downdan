@@ -65,7 +65,7 @@ export const PRESET_CONFIGS: Record<
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   preset: 'default',
   defaultEngine: 'aria2',
   aria2Path: '',
@@ -75,7 +75,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   maxConcurrentDownloads: 16,
   ...PRESET_CONFIGS.default,
   defaultDownloadDir: '',
-  autoCategorizeFolders: false,
+  autoCategorizeFolders: true,
   duplicatePolicy: 'rename',
   globalSpeedLimitKbps: 0,
   speedLimitEnabled: false,
@@ -119,12 +119,15 @@ export function getAppSettings(): AppSettings {
       ),
     };
 
-    if (parsed.schemaVersion === undefined || parsed.schemaVersion < 2) {
-      merged.schemaVersion = 2;
-      merged.maxConcurrentDownloads = 16;
-      merged.extMinCaptureMb = 0;
-      if (merged.ytdlpPath && !merged.ytdlpPath.toLowerCase().includes('yt-dlp')) {
-        merged.ytdlpPath = '';
+    if (parsed.schemaVersion === undefined || parsed.schemaVersion < 3) {
+      merged.schemaVersion = 3;
+      merged.autoCategorizeFolders = true;
+      if (parsed.schemaVersion === undefined || parsed.schemaVersion < 2) {
+        merged.maxConcurrentDownloads = 16;
+        merged.extMinCaptureMb = 0;
+        if (merged.ytdlpPath && !merged.ytdlpPath.toLowerCase().includes('yt-dlp')) {
+          merged.ytdlpPath = '';
+        }
       }
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
     }

@@ -39,15 +39,29 @@ export function FileIcon({ extension }: { extension: string }) {
     case 'avi':
     case 'mkv':
     case 'webm':
+    case 'm4v':
+    case 'flv':
+    case 'wmv':
+    case '3gp':
+    case 'ogv':
+    case 'mpg':
+    case 'mpeg':
       return <FileVideo className={iconClass} />;
 
     case 'jpg':
     case 'jpeg':
+    case 'jfif':
     case 'png':
     case 'gif':
     case 'bmp':
     case 'webp':
     case 'svg':
+    case 'ico':
+    case 'avif':
+    case 'heic':
+    case 'heif':
+    case 'tif':
+    case 'tiff':
       return <FileImage className={iconClass} />;
 
     case 'mp3':
@@ -55,16 +69,23 @@ export function FileIcon({ extension }: { extension: string }) {
     case 'ogg':
     case 'flac':
     case 'aac':
+    case 'm4a':
+    case 'opus':
+    case 'wma':
+    case 'aiff':
       return <FileAudio className={iconClass} />;
 
     case 'exe':
     case 'msi':
+    case 'msix':
+    case 'appx':
     case 'dmg':
     case 'pkg':
     case 'deb':
     case 'rpm':
     case 'appimage':
     case 'apk':
+    case 'aab':
       return <Package className={iconClass} />;
 
     case 'iso':
@@ -79,6 +100,9 @@ export function FileIcon({ extension }: { extension: string }) {
     case 'xz':
     case 'bz2':
     case 'tgz':
+    case 'zst':
+    case 'lz4':
+    case 'cab':
     case 'torrent':
       return <FileArchive className={iconClass} />;
 
