@@ -366,23 +366,25 @@ pub async fn launch_installer(app: tauri::AppHandle, path: String) -> Result<(),
         return Err(format!("File not found: {path}"));
     }
 
-    let is_win_installer = cfg!(target_os = "windows")
-        && Path::new(&cleaned)
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "exe" | "msi"));
+    let ext_lower = Path::new(&cleaned)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
 
     #[cfg(target_os = "windows")]
-    if is_win_installer {
+    if matches!(ext_lower.as_str(), "exe" | "msi") {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+        let win_path = cleaned.replace('/', r"\");
 
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.hide();
         }
 
-        let _ = tokio::time::timeout(std::time::Duration::from_millis(250), async {
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(300), async {
             if let Some(engine_state) = app.try_state::<Arc<EngineState>>() {
                 engine_state.shutdown_gracefully().await;
             }
@@ -401,49 +403,50 @@ pub async fn launch_installer(app: tauri::AppHandle, path: String) -> Result<(),
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .creation_flags(CREATE_NO_WINDOW)
-                .spawn();
+                .status();
         }
 
-        let launched = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "Start-Sleep -Milliseconds 1000; Start-Process -FilePath $env:DANDOWN_INSTALLER_PATH",
-            ])
-            .env("DANDOWN_INSTALLER_PATH", &cleaned)
+        // Wait ~2s in a detached cmd process so danDown.exe exits and releases file locks
+        // before ShellExecute (`start ""`) launches the installer with normal UI/UAC elevation.
+        // Do NOT combine CREATE_NO_WINDOW with DETACHED_PROCESS (invalid in CreateProcessW).
+        let cmd_script = if ext_lower == "msi" {
+            "ping -n 3 127.0.0.1 >nul & start \"\" msiexec.exe /i \"%DANDOWN_INSTALLER_PATH%\""
+        } else {
+            "ping -n 3 127.0.0.1 >nul & start \"\" \"%DANDOWN_INSTALLER_PATH%\""
+        };
+
+        let launched = std::process::Command::new("cmd.exe")
+            .args(["/C", cmd_script])
+            .env("DANDOWN_INSTALLER_PATH", &win_path)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
             .spawn();
 
-        if launched.is_err() {
-            std::process::Command::new("cmd")
-                .args([
-                    "/C",
-                    "ping -n 2 127.0.0.1 >nul & start \"\" \"%DANDOWN_INSTALLER_PATH%\"",
-                ])
-                .env("DANDOWN_INSTALLER_PATH", &cleaned)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-                .spawn()
-                .map_err(|e| e.to_string())?;
+        if let Err(err) = launched {
+            spawn_os_open(&win_path).map_err(|open_err| format!("{err}; {open_err}"))?;
         }
 
         std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(60));
+            std::thread::sleep(std::time::Duration::from_millis(80));
             std::process::exit(0);
         });
 
         return Ok(());
     }
 
-    let _ = is_win_installer;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if ext_lower == "appimage" {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&cleaned) {
+            let mut perms = meta.permissions();
+            perms.set_mode(perms.mode() | 0o755);
+            let _ = std::fs::set_permissions(&cleaned, perms);
+        }
+    }
+
+    let _ = ext_lower;
     spawn_os_open(&cleaned)
 }
 

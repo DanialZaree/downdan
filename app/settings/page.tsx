@@ -97,7 +97,7 @@ export default function SettingsPage() {
   const [globalMaxConcurrent, setGlobalMaxConcurrent] = useState('16');
   const [globalSpeedLimitMb, setGlobalSpeedLimitMb] = useState('');
 
-  const [currentVersion, setCurrentVersion] = useState('0.2.1');
+  const [currentVersion, setCurrentVersion] = useState('0.2.2');
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -913,7 +913,7 @@ export default function SettingsPage() {
         <div className="bg-card border-border divide-border divide-y rounded-xl border">
           <SettingRow
             title="Chrome / Edge / Firefox extension"
-            description="Load unpacked from browser-extension/ (v0.7.1; use manifest.firefox.json on Firefox 115+)"
+            description="Load unpacked from browser-extension/ (v0.7.2; use manifest.firefox.json on Firefox 115+)"
           >
             <Button
               type="button"

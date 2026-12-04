@@ -47,3 +47,5 @@ next-env.d.ts
 /src-tauri/binaries/yt-dlp-*
 
 *.rar
+*.zip
+/dist/

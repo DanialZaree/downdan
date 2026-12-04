@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "danDown Download Manager Integration",
-  "version": "0.7.1",
-  "description": "Capture and manage browser downloads with an interactive confirmation dialog, toolbar status panel, batch link grabber, and media stream detector for danDown.",
+  "version": "0.7.2",
+  "description": "Capture browser downloads, batch links, and media streams with an interactive confirmation dialog and status panel for danDown.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -24,7 +24,6 @@
     "cookies",
     "contextMenus",
     "storage",
-    "notifications",
     "webRequest",
     "tabs",
     "scripting",
@@ -40,11 +39,5 @@
       "js": ["content.js"],
       "run_at": "document_idle"
     }
-  ],
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "dandown@danialzaree.dev",
-      "strict_min_version": "115.0"
-    }
-  }
+  ]
 }

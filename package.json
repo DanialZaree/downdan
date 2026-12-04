@@ -1,6 +1,6 @@
 {
   "name": "danDown",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "license": "MIT OR Apache-2.0",
   "scripts": {
@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint . --ext .ts,.tsx,.js,.jsx",
+    "package:extension": "node scripts/package-extension.mjs",
     "lint:fix": "eslint . --ext .ts,.tsx,.js,.jsx --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
