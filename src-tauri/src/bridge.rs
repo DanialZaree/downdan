@@ -117,10 +117,7 @@ pub fn save_session_cookies(netscape_cookies: String) {
 }
 
 pub fn current_app_defaults() -> AppDefaultsPayload {
-    APP_DEFAULTS
-        .read()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+    APP_DEFAULTS.read().map(|g| g.clone()).unwrap_or_default()
 }
 
 #[derive(Debug, Deserialize)]
@@ -348,11 +345,12 @@ async fn handle_connection(mut stream: TcpStream) {
                         .map(String::from);
                     guard.chunk_count = parsed.chunk_count.clamp(1, 16);
                     guard.auto_categorize_folders = parsed.auto_categorize_folders;
-                    guard.duplicate_policy = match parsed.duplicate_policy.trim().to_ascii_lowercase().as_str() {
-                        "overwrite" => "overwrite".to_string(),
-                        "skip" => "skip".to_string(),
-                        _ => "rename".to_string(),
-                    };
+                    guard.duplicate_policy =
+                        match parsed.duplicate_policy.trim().to_ascii_lowercase().as_str() {
+                            "overwrite" => "overwrite".to_string(),
+                            "skip" => "skip".to_string(),
+                            _ => "rename".to_string(),
+                        };
                     guard.global_speed_limit_kbps = parsed.global_speed_limit_kbps;
                     guard.ext_auto_intercept = parsed.ext_auto_intercept;
                     guard.ext_show_popup = parsed.ext_show_popup;
@@ -658,7 +656,11 @@ fn parse_cd_filename(cd: &str) -> Option<String> {
                     .or_else(|| raw.strip_prefix("utf-8''"))
                     .unwrap_or(raw);
                 let decoded = percent_decode(encoded);
-                let clean = decoded.rsplit(['/', '\\']).next().unwrap_or(&decoded).trim();
+                let clean = decoded
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&decoded)
+                    .trim();
                 if !clean.is_empty() {
                     return Some(clean.to_string());
                 }
@@ -667,7 +669,11 @@ fn parse_cd_filename(cd: &str) -> Option<String> {
             if let Some((_, val)) = trimmed.split_once('=') {
                 let raw = val.trim().trim_matches('"').trim_matches('\'');
                 let decoded = percent_decode(raw);
-                let clean = decoded.rsplit(['/', '\\']).next().unwrap_or(&decoded).trim();
+                let clean = decoded
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&decoded)
+                    .trim();
                 if !clean.is_empty() {
                     plain = Some(clean.to_string());
                 }
@@ -782,22 +788,22 @@ async fn handle_status(stream: &mut TcpStream, download_id: i64) {
                 (seg_done_base + if (i as u64) < seg_done_rem { 1 } else { 0 })
                     .min(if st_total > 0 { st_total } else { u64::MAX })
             };
-            let st_label = if download.status == "completed" || (st_total > 0 && st_done >= st_total)
-            {
-                "Done"
-            } else if download.status == "paused" {
-                "Paused"
-            } else if download.status == "failed" {
-                "Disconnected"
-            } else if download.status == "downloading" {
-                if speed_bps > 0 || st_done > 0 {
-                    "Receiving"
+            let st_label =
+                if download.status == "completed" || (st_total > 0 && st_done >= st_total) {
+                    "Done"
+                } else if download.status == "paused" {
+                    "Paused"
+                } else if download.status == "failed" {
+                    "Disconnected"
+                } else if download.status == "downloading" {
+                    if speed_bps > 0 || st_done > 0 {
+                        "Receiving"
+                    } else {
+                        "Connecting"
+                    }
                 } else {
                     "Connecting"
-                }
-            } else {
-                "Connecting"
-            };
+                };
             chunks_out.push(ChunkStatusItem {
                 index: (i + 1) as i64,
                 downloaded_bytes: st_done,
@@ -975,11 +981,7 @@ async fn handle_pick_folder(stream: &mut TcpStream, initial_dir: Option<String>)
         builder.pick_folder(move |picked| {
             let path_str = picked
                 .and_then(|fp| fp.into_path().ok())
-                .map(|p| {
-                    p.to_string_lossy()
-                        .trim_start_matches(r"\\?\")
-                        .to_string()
-                });
+                .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string());
             let _ = tx.send(path_str);
         });
     });
