@@ -803,7 +803,7 @@ async function recordMedia(tabId, url, type, referrer) {
     .catch(() => {});
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async (details) => {
   const existing = await chrome.storage.local.get([
     'autoIntercept',
     'showPopup',
@@ -824,6 +824,15 @@ chrome.runtime.onInstalled.addListener(async () => {
   cleanupStaleWakeTabs(false);
   void syncVideoCookiesToBridge(true);
   void updateActionBadge();
+
+  if (details?.reason === 'install') {
+    const bridgeUp = await fetch(`${BRIDGE_BASE}/ping`, { cache: 'no-store' })
+      .then((r) => r.ok)
+      .catch(() => false);
+    if (!bridgeUp) {
+      chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(() => {});
+    }
+  }
 });
 
 chrome.runtime.onStartup.addListener(() => {

@@ -1,7 +1,9 @@
 'use client';
 
 import { invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import {
+  ExternalLink,
   FileIcon,
   Layers,
   Pause,
@@ -39,6 +41,7 @@ import { checkForAppUpdates, UPDATE_STATUS_EVENT, type UpdateCheckResult } from 
 import { cn } from '@/lib/utils';
 import { iconForMime, labelForMime, resolveEffectiveMime } from '@/utils/mime-utils';
 
+import { CHROME_WEB_STORE_URL } from './app-context-menu';
 import { useDownloads } from './download-context';
 import { Status } from './types';
 
@@ -55,6 +58,7 @@ export default function AppSidebar() {
   } = useDownloads();
   const [bridgeOnline, setBridgeOnline] = useState<boolean | null>(null);
   const [updateAvailableVersion, setUpdateAvailableVersion] = useState<string | null>(null);
+  const [showExtBanner, setShowExtBanner] = useState(false);
   const [creatingQueue, setCreatingQueue] = useState(false);
   const [newQueueName, setNewQueueName] = useState('');
   const newQueueInputRef = useRef<HTMLInputElement | null>(null);
@@ -96,6 +100,14 @@ export default function AppSidebar() {
         setUpdateAvailableVersion(detail.hasUpdate ? detail.latestVersion : null);
       }
     };
+
+    try {
+      if (!window.localStorage.getItem('danDown_ext_install_dismissed_v1')) {
+        setShowExtBanner(true);
+      }
+    } catch {
+      // ignore storage read errors
+    }
 
     window.addEventListener(UPDATE_STATUS_EVENT, onUpdateStatus);
     return () => {
@@ -371,6 +383,44 @@ export default function AppSidebar() {
 
         <SidebarGroup className="border-border/60 mt-auto border-t pt-2 pb-2">
           <SidebarGroupContent>
+            {showExtBanner && (
+              <div className="mb-1.5 flex items-center justify-between gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExtBanner(false);
+                    try {
+                      window.localStorage.setItem('danDown_ext_install_dismissed_v1', '1');
+                    } catch {
+                      // ignore
+                    }
+                    void openUrl(CHROME_WEB_STORE_URL).catch(() =>
+                      window.open(CHROME_WEB_STORE_URL, '_blank'),
+                    );
+                  }}
+                  className="text-foreground flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium transition-colors hover:text-blue-400"
+                  title="Install danDown Browser Extension from Chrome Web Store"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                  <span className="truncate">Get Chrome Extension</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExtBanner(false);
+                    try {
+                      window.localStorage.setItem('danDown_ext_install_dismissed_v1', '1');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="text-muted-foreground hover:text-foreground rounded p-0.5 transition-colors"
+                  aria-label="Dismiss extension prompt"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
             {updateAvailableVersion && (
               <button
                 type="button"

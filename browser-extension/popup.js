@@ -53,7 +53,11 @@ function renderDownloads() {
 
   if (!bridgeOnline && cachedDownloads.length === 0) {
     container.innerHTML =
-      '<div class="empty-state">danDown desktop app is offline. Click Open App above to launch it.</div>';
+      '<div class="empty-state">' +
+      '<div>danDown desktop app is not running.</div>' +
+      '<div style="margin-top:10px;display:flex;gap:8px;justify-content:center;">' +
+      '<a href="https://github.com/DanialZaree/downdan/releases/latest" target="_blank" rel="noreferrer" class="btn-primary-sm" style="text-decoration:none;display:inline-flex;align-items:center;">Download danDown App</a>' +
+      '</div></div>';
     return;
   }
 

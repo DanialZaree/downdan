@@ -155,6 +155,9 @@ function StatusAndSpeed({
   const displayDiskKB = isPaused ? lastDiskKB : diskSpeedKB;
   const hasChartData = isStreamingTelemetry || (isPaused && series.length > 0);
 
+  const isActivelyTransferring = isDownloading && (currentBytes > 0 || sr.speed > 0);
+  const isIndeterminate = totalBytes <= 0 && isActivelyTransferring;
+
   return (
     <div className="space-y-2">
       <div
@@ -166,10 +169,10 @@ function StatusAndSpeed({
       >
         <div
           className={clsx('h-full rounded-full transition-[width,background-color] duration-200', {
-            'animate-pulse': totalBytes <= 0 && isDownloading,
+            'animate-pulse': isIndeterminate,
           })}
           style={{
-            width: `${totalBytes <= 0 && isDownloading ? 22 : progress}%`,
+            width: `${isIndeterminate ? 35 : progress}%`,
             backgroundColor: fillColor,
           }}
         />
@@ -189,11 +192,15 @@ function StatusAndSpeed({
         <div className="flex shrink-0 items-center gap-1.5">
           {isDownloading && (
             <>
-              {!showChart && (
+              {!showChart && sr.speed > 0 && (
                 <span className="font-medium text-blue-400">{fmtThroughputKB(sr.speed)}</span>
               )}
               <span className="text-muted-foreground">
-                {sr.speed > 0 && etaLabel !== '--' ? `${etaLabel} left` : 'Transferring'}
+                {sr.speed > 0 && etaLabel !== '--'
+                  ? `${etaLabel} left`
+                  : isActivelyTransferring
+                    ? 'Transferring'
+                    : 'Connecting…'}
               </span>
             </>
           )}

@@ -1121,13 +1121,32 @@ pub async fn probe_formats(
     let mut best_audio_size: Option<u64> = None;
 
     if let Some(arr) = json.get("formats").and_then(Value::as_array) {
+        let dur_secs = duration.unwrap_or(0.0);
         for fmt in arr {
             let vcodec = fmt.get("vcodec").and_then(Value::as_str).unwrap_or("none");
             let acodec = fmt.get("acodec").and_then(Value::as_str).unwrap_or("none");
-            let size = fmt
+            let direct_size = fmt
                 .get("filesize")
                 .or_else(|| fmt.get("filesize_approx"))
-                .and_then(Value::as_u64);
+                .and_then(Value::as_u64)
+                .filter(|&s| s > 0);
+            let size = direct_size.or_else(|| {
+                if dur_secs <= 0.0 {
+                    return None;
+                }
+                let kbps = fmt
+                    .get("tbr")
+                    .and_then(Value::as_f64)
+                    .filter(|&b| b > 0.0)
+                    .or_else(|| {
+                        let vbr = fmt.get("vbr").and_then(Value::as_f64).unwrap_or(0.0);
+                        let abr = fmt.get("abr").and_then(Value::as_f64).unwrap_or(0.0);
+                        let sum = vbr + abr;
+                        (sum > 0.0).then_some(sum)
+                    })?;
+                let approx = ((kbps * 1000.0 / 8.0) * dur_secs).round() as u64;
+                (approx > 0).then_some(approx)
+            });
 
             if vcodec == "none" && acodec != "none" {
                 if let Some(sz) = size {
@@ -1162,24 +1181,6 @@ pub async fn probe_formats(
         }
     }
 
-    let mut formats = if ffmpeg_ok {
-        vec![VideoFormatOption {
-            format_id: "bv*+ba[ext=m4a]/bv*+ba/b".to_string(),
-            label: "Best Available (Auto)".to_string(),
-            ext: "mp4".to_string(),
-            filesize: None,
-            is_audio_only: false,
-        }]
-    } else {
-        vec![VideoFormatOption {
-            format_id: "b[ext=mp4]/b/bv*".to_string(),
-            label: "Best Available (MP4)".to_string(),
-            ext: "mp4".to_string(),
-            filesize: None,
-            is_audio_only: false,
-        }]
-    };
-
     let audio_pad = best_audio_size.unwrap_or(0);
     let heights_to_emit = if ffmpeg_ok {
         let mut combined = muxed_heights.clone();
@@ -1192,6 +1193,31 @@ pub async fn probe_formats(
         muxed_heights
     } else {
         video_only_heights
+    };
+
+    let best_tier_size = heights_to_emit
+        .values()
+        .next_back()
+        .copied()
+        .filter(|&sz| sz > 0)
+        .map(|sz| if ffmpeg_ok { sz.saturating_add(audio_pad) } else { sz });
+
+    let mut formats = if ffmpeg_ok {
+        vec![VideoFormatOption {
+            format_id: "bv*+ba[ext=m4a]/bv*+ba/b".to_string(),
+            label: "Best Available (Auto)".to_string(),
+            ext: "mp4".to_string(),
+            filesize: best_tier_size,
+            is_audio_only: false,
+        }]
+    } else {
+        vec![VideoFormatOption {
+            format_id: "b[ext=mp4]/b/bv*".to_string(),
+            label: "Best Available (MP4)".to_string(),
+            ext: "mp4".to_string(),
+            filesize: best_tier_size,
+            is_audio_only: false,
+        }]
     };
 
     for (height, video_sz) in heights_to_emit.into_iter().rev() {
@@ -1880,7 +1906,7 @@ async fn spawn_ytdlp_worker(
                     let limit_ms = if watch_merging.load(Ordering::Relaxed) {
                         180_000
                     } else {
-                        45_000
+                        60_000
                     };
                     if now_ms().saturating_sub(watch_activity.load(Ordering::Relaxed)) >= limit_ms {
                         break;
@@ -1947,7 +1973,6 @@ async fn spawn_ytdlp_worker(
                         let lower_reason = reason.to_ascii_lowercase();
                         if !active_cookie.is_none() && is_rejected_youtube_session(&lower_reason) {
                             cookies_rejected = true;
-                            active_cookie = CookieArg::None;
                         }
                         let relaxed_fmt = if is_audio_req {
                             "ba/b"
@@ -1958,14 +1983,10 @@ async fn spawn_ytdlp_worker(
                         };
                         match attempt {
                             0 => {
-                                active_cookie = if cookies_rejected {
-                                    CookieArg::None
-                                } else {
-                                    initial_cookie.clone()
-                                };
+                                active_cookie = CookieArg::None;
                                 active_format = relaxed_fmt.to_string();
-                                active_client = Some("youtube:player_client=web_safari".to_string());
-                                use_ffmpeg_hls = ffmpeg_dir.is_some();
+                                active_client = Some("youtube:player_client=android_vr".to_string());
+                                use_ffmpeg_hls = false;
                                 use_impersonate = None;
                             }
                             1 => {
@@ -1977,12 +1998,12 @@ async fn spawn_ytdlp_worker(
                                 active_format = relaxed_fmt.to_string();
                                 active_client = Some("youtube:player_client=web_safari".to_string());
                                 use_ffmpeg_hls = false;
-                                use_impersonate = Some("safari");
+                                use_impersonate = None;
                             }
                             _ => {
                                 active_cookie = CookieArg::None;
                                 active_format = relaxed_fmt.to_string();
-                                active_client = Some("youtube:player_client=android_vr".to_string());
+                                active_client = None;
                                 use_ffmpeg_hls = false;
                                 use_impersonate = None;
                             }

@@ -4,6 +4,7 @@ import { type } from '@tauri-apps/plugin-os';
 import { clsx } from 'clsx';
 import { useEffect, useLayoutEffect, useState } from 'react';
 
+import { AppContextMenu } from '@/components/app-context-menu';
 import { DownloadProvider } from '@/components/download-context';
 import AppSidebar from '@/components/sidebar';
 import { ThemeProvider } from '@/components/theme-provider';
@@ -82,6 +83,7 @@ export default function RootLayout({
                 <main className="flex h-screen min-w-0 flex-1 flex-col py-2 pr-2.5">
                   <div className="bg-background border-border relative flex h-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-xl border">
                     {children}
+                    <AppContextMenu />
                     <Toaster />
                   </div>
                 </main>

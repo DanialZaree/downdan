@@ -408,15 +408,16 @@ pub async fn launch_installer(app: tauri::AppHandle, path: String) -> Result<(),
 
         // Wait ~2s in a detached cmd process so danDown.exe exits and releases file locks
         // before ShellExecute (`start ""`) launches the installer with normal UI/UAC elevation.
-        // Do NOT combine CREATE_NO_WINDOW with DETACHED_PROCESS (invalid in CreateProcessW).
-        let cmd_script = if ext_lower == "msi" {
-            "ping -n 3 127.0.0.1 >nul & start \"\" msiexec.exe /i \"%DANDOWN_INSTALLER_PATH%\""
+        // Use raw_arg so Rust does not backslash-escape quotes for cmd.exe, and do NOT combine
+        // CREATE_NO_WINDOW with DETACHED_PROCESS (invalid in CreateProcessW).
+        let raw_cmd = if ext_lower == "msi" {
+            r#"/C ping -n 3 127.0.0.1 >nul & start "" msiexec.exe /i "%DANDOWN_INSTALLER_PATH%""#
         } else {
-            "ping -n 3 127.0.0.1 >nul & start \"\" \"%DANDOWN_INSTALLER_PATH%\""
+            r#"/C ping -n 3 127.0.0.1 >nul & start "" "%DANDOWN_INSTALLER_PATH%""#
         };
 
         let launched = std::process::Command::new("cmd.exe")
-            .args(["/C", cmd_script])
+            .raw_arg(raw_cmd)
             .env("DANDOWN_INSTALLER_PATH", &win_path)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
